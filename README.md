@@ -13,7 +13,7 @@
 | `pudding-whack.html` | 布丁打地鼠：學測搭配詞・片語（100–115 共 103 題），看原句挖空、敲當年四個選項之一；8 秒沒敲出中文提示；敲錯的頭暈一下就暈倒、正解字卡閃一下，結算可檢討整局，8 題以上撒彩紙（題庫 `pudding-words.js`） |
 | `pudding-practice.html` | 搭配詞片語刷題：同一份題庫，不玩遊戲、看完整原句選答案，可看中文提示、只重做答錯的 |
 | `one-drop.html` | 一滴水・單字：單字答題 |
-| `ipas-one-drop.html` | 一滴水・iPAS AI：iPAS 題目版 |
+| `ipas-one-drop.html` | 一滴水・iPAS AI：已搬家的說明頁（2026-11-30 起；可下載舊紀錄的備份） |
 | `vocab-watercolor.html` | 單字水彩：答題後上色（原始碼在 `vocab-watercolor-src/`） |
 | `the-road-not-taken.html` | The Road Not Taken 互動動畫繪本 |
 | `wordday.html` | 字日 Wordday：每天一點單字 |
