@@ -195,7 +195,7 @@
     .topbar .title{ font-size:13px; margin-right:2px; }
     .icon-btn{ width:32px; height:32px; }
     .btn{ padding:0 10px; }
-    #btnUpload .lbl, #btnDownload .lbl, #btnMerge .lbl{ display:none; }
+    #btnUpload .lbl, #btnDownload .lbl, #btnMerge .lbl, #lnkVideo .lbl{ display:none; }
     .fmt{ display:none; }
     .zoom-group{ order:10; flex:1 0 100%; margin:0; }
     .zoom-group input[type=range]{ flex:1; width:auto; }
@@ -236,6 +236,10 @@
       <input type="range" id="zoomSlider" min="10" max="400" value="100">
       <span class="zval" id="zoomVal">100%</span>
     </div>
+    <a class="btn" id="lnkVideo" href="video-crop.html" title="裁影片、剪頭尾請到影片裁切台" style="text-decoration:none">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="15" height="14" rx="2"/><path d="M17 10l5-3v10l-5-3"/></svg>
+      <span class="lbl">影片裁切</span>
+    </a>
     <button class="btn" id="btnMerge" title="把好幾張圖排成一張">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="8" rx="1.5"/><rect x="3" y="13" width="18" height="8" rx="1.5"/></svg>
       <span class="lbl">合併圖片</span>
@@ -474,7 +478,7 @@
   /* =====================================================================
      常數
      ===================================================================== */
-  const PAGE_VERSION = '2026-11-19a';
+  const PAGE_VERSION = '2026-12-03a';
   const IS_TOUCH = window.matchMedia && matchMedia('(pointer:coarse)').matches;
   const MAX_PIXELS = IS_TOUCH ? 12e6 : 16e6;        // 單張畫布像素上限（iOS canvas 約 16.7MP）
   const MAX_SIDE = 16000;
