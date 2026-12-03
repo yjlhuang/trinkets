@@ -1,0 +1,1039 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>影片裁切台</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<!--
+  影片裁切台 video-crop.html（2026-12-03 起）
+  截圖工作台（snap-studio.html）的影片版：開影片 → 拉框裁畫面 → 拉把手剪頭尾 → 匯出 MP4。
+  全部在瀏覽器裡做，影片不上傳。主要給電腦版 Chrome／Edge 處理螢幕錄影。
+
+  引擎：Mediabunny 1.66.5（WebCodecs；MPL-2.0，檔案原封不動放在 video-lib/，授權寫在該檔開頭）。
+    Conversion.init({ video:{crop, width/height, codec:'avc', forceTranscode:true}, audio:{codec:'aac'}, trim })
+
+  開發前實測過的坑（2026-12-03 spike，用 ffmpeg 自己產生的測試片）：
+    1. 輸出寬高是奇數時，H.264 編碼器不接受，影片軌會被「默默丟掉」，而 conversion.isValid 仍是 true。
+       → 裁切的 x/y/寬/高一律取偶數；init 後自己檢查 discardedTracks 裡有沒有 video。
+    2. 只剪頭尾、不裁畫面時，Mediabunny 會直接複製封包，起點往前對齊到關鍵影格
+       （螢幕錄影常常幾秒才一格），多出來的畫面靠 edit list 藏起來，有些播放器會播出來。
+       → video.forceTranscode:true，一律重新編碼，剪在哪就是哪。
+    3. 開頭時間不是 0 的檔案（OBS 的 mkv 常見），<video>.currentTime 和 Mediabunny 的 trim
+       用的是同一條絕對時間軸，不用換算；畫面上顯示的時間才減掉開頭 T0。
+
+  State 所有權（誰能寫什麼）：
+    crop {x,y,w,h}（來源像素）  只有 setCrop() 寫。拖曳、數字欄、比例鈕、「整個畫面」都只是呼叫它。
+    ratio                       只有 setRatio() 寫。
+    inT / outT（剪頭尾）        只有 setRange() 寫。把手拖曳、I/O 鍵、按鈕、時間欄都呼叫它。
+                                播放（timeupdate）永遠不寫 inT/outT。
+    播放頭                      屬於 <video>（currentTime）；其他來源一律呼叫 seek()。
+    view {s}                    來源像素 → 畫面 CSS 像素的唯一換算，只有 layout() 寫。
+  順序：先改 model，再 render 依賴它的畫面。
+-->
+<style>
+  :root{
+    --bg:#17191d; --panel:#1f2126; --panel-2:#24262c; --border:#33363d;
+    --text:#e7e6e2; --muted:#8b8d94; --accent:#e0a336; --accent-dim:#4a3a1c;
+    --danger:#d1614f; --radius:6px;
+  }
+  *{ box-sizing:border-box; }
+  html,body{ height:100%; }
+  body{ margin:0; background:var(--bg); color:var(--text); font-family:'Inter',"Microsoft JhengHei","PingFang TC",system-ui,sans-serif; overflow:hidden; }
+  .app{ display:flex; flex-direction:column; height:100vh; }
+  [hidden]{ display:none !important; }
+
+  /* ---- Top bar ---- */
+  .topbar{ display:flex; align-items:center; gap:8px; padding:10px 16px; background:var(--panel); border-bottom:1px solid var(--border); flex-shrink:0; }
+  .topbar .title{ font-weight:600; font-size:14px; letter-spacing:.02em; margin-right:8px; white-space:nowrap; }
+  .topbar .title span{ color:var(--accent); }
+  .fname{ font-size:12px; color:var(--muted); font-family:'JetBrains Mono',monospace; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+  .spacer{ flex:1; }
+  .btn{ display:inline-flex; align-items:center; gap:6px; padding:0 12px; height:34px; background:var(--panel-2); border:1px solid var(--border); border-radius:var(--radius); color:var(--text); font-size:13px; font-weight:500; cursor:pointer; white-space:nowrap; transition:background .12s,border-color .12s; font-family:inherit; text-decoration:none; }
+  .btn:hover:not(:disabled){ border-color:#4a4d55; }
+  .btn.primary{ background:var(--accent); border-color:var(--accent); color:#1b1406; font-weight:600; }
+  .btn.primary:hover:not(:disabled){ background:#eeb04a; }
+  .btn.ghost{ background:transparent; }
+  .btn.small{ height:28px; padding:0 9px; font-size:12px; }
+  .btn svg{ width:15px; height:15px; flex-shrink:0; }
+  .btn:disabled{ opacity:.4; cursor:default; }
+
+  /* ---- Layout ---- */
+  .main{ flex:1; display:flex; min-height:0; }
+  .sidebar{ width:256px; flex-shrink:0; background:var(--panel); border-right:1px solid var(--border); padding:16px 14px; overflow-y:auto; }
+  .section{ margin-bottom:20px; }
+  .section-label{ font-size:11px; font-weight:600; letter-spacing:.08em; color:var(--muted); margin-bottom:10px; }
+  .row{ margin-bottom:12px; }
+  .row:last-child{ margin-bottom:0; }
+  .row-label{ font-size:12.5px; font-weight:500; margin-bottom:7px; display:flex; justify-content:space-between; align-items:baseline; }
+  .row-label .val{ font-family:'JetBrains Mono',monospace; font-size:11px; color:var(--accent); }
+  .seg{ display:flex; border:1px solid var(--border); border-radius:var(--radius); overflow:hidden; }
+  .seg button{ flex:1; height:30px; background:var(--panel-2); border:none; border-right:1px solid var(--border); color:var(--muted); font-size:12px; cursor:pointer; font-family:inherit; padding:0 4px; }
+  .seg button:last-child{ border-right:none; }
+  .seg button.on{ background:var(--accent-dim); color:var(--accent); font-weight:600; }
+  .chips{ display:flex; gap:6px; flex-wrap:wrap; }
+  .chip{ height:28px; padding:0 9px; background:var(--panel-2); border:1px solid var(--border); border-radius:var(--radius); color:var(--muted); font-size:12px; cursor:pointer; font-family:inherit; }
+  .chip.on{ border-color:var(--accent); color:var(--accent); background:var(--accent-dim); }
+  .xywh{ display:grid; grid-template-columns:auto 1fr auto 1fr; gap:6px 6px; align-items:center; font-size:11px; color:var(--muted); }
+  .num-input{ width:100%; height:28px; background:var(--panel-2); border:1px solid var(--border); border-radius:var(--radius); color:var(--text); padding:0 7px; font-size:12px; font-family:'JetBrains Mono',monospace; }
+  .num-input:focus{ outline:none; border-color:var(--accent); }
+  .trow{ display:flex; align-items:center; gap:6px; margin-bottom:6px; }
+  .trow .tl-label{ font-size:12px; width:30px; color:var(--muted); flex-shrink:0; }
+  .trow .num-input{ flex:1; min-width:0; }
+  .note{ font-size:11px; color:var(--muted); line-height:1.6; }
+  .info{ font-size:11px; color:var(--muted); line-height:1.75; font-family:'JetBrains Mono',monospace; }
+  .info b{ color:var(--text); font-weight:500; }
+  .help{ font-size:11.5px; color:var(--muted); border:1px solid var(--border); border-radius:var(--radius); background:var(--panel-2); }
+  .help summary{ cursor:pointer; padding:9px 11px; color:var(--text); font-weight:500; list-style:none; }
+  .help summary::-webkit-details-marker{ display:none; }
+  .help summary::before{ content:'▸ '; color:var(--muted); }
+  .help[open] summary::before{ content:'▾ '; }
+  .help-body{ padding:0 11px 10px; line-height:1.9; }
+  .help-body h4{ margin:8px 0 2px; font-size:10.5px; letter-spacing:.08em; color:var(--accent); font-weight:600; }
+  .help-body kbd{ font-family:'JetBrains Mono',monospace; font-size:10.5px; background:var(--panel); border:1px solid var(--border); border-radius:4px; padding:0 5px; color:var(--text); }
+  .ver{ font-family:'JetBrains Mono',monospace; font-size:10.5px; color:var(--muted); text-align:center; margin-top:10px; }
+
+  /* ---- Stage ---- */
+  .work{ flex:1; display:flex; flex-direction:column; min-width:0; min-height:0; }
+  .stage{ flex:1; position:relative; min-height:0; display:flex; overflow:hidden;
+    background:
+      linear-gradient(45deg,#1c1e23 25%,transparent 25%),
+      linear-gradient(-45deg,#1c1e23 25%,transparent 25%),
+      linear-gradient(45deg,transparent 75%,#1c1e23 75%),
+      linear-gradient(-45deg,transparent 75%,#1c1e23 75%);
+    background-size:22px 22px; background-position:0 0,0 11px,11px -11px,-11px 0px; background-color:#141518; }
+  .vbox{ position:absolute; box-shadow:0 8px 30px rgba(0,0,0,.5); background:#000; line-height:0; }
+  .vbox video, .vbox canvas{ position:absolute; inset:0; width:100%; height:100%; display:block; }
+  .vbox video{ object-fit:contain; }
+  #overlay{ touch-action:none; z-index:2; }
+  .fb-note{ position:absolute; left:50%; bottom:12px; transform:translateX(-50%); z-index:3; font-size:11.5px; line-height:1.5; background:rgba(20,21,24,.88); border:1px solid var(--border); color:var(--muted); padding:6px 10px; border-radius:var(--radius); white-space:nowrap; }
+
+  .dropzone{ margin:auto; flex:none; width:min(580px,90%); padding:52px 32px; border:1.5px dashed var(--border); border-radius:12px; text-align:center; color:var(--muted); transition:border-color .15s,background .15s; }
+  .dropzone.drag{ border-color:var(--accent); background:rgba(224,163,54,.05); }
+  .dropzone svg{ width:36px; height:36px; color:var(--muted); margin-bottom:14px; }
+  .dropzone h2{ font-size:15px; color:var(--text); margin:0 0 6px; font-weight:600; }
+  .dropzone p{ font-size:12.5px; margin:0 0 20px; line-height:1.75; }
+  .dropzone .warn{ color:var(--danger); margin:16px 0 0; }
+  .stage.drag::after{ content:'放開來開啟這支影片'; position:absolute; inset:10px; border:2px dashed var(--accent); border-radius:12px; display:flex; align-items:center; justify-content:center; color:var(--accent); font-size:15px; background:rgba(20,21,24,.7); z-index:10; }
+
+  /* ---- Transport + timeline ---- */
+  .transport{ flex-shrink:0; background:var(--panel); border-top:1px solid var(--border); padding:10px 16px 14px; }
+  .tbar{ display:flex; align-items:center; gap:8px; margin-bottom:10px; flex-wrap:wrap; }
+  .play{ width:36px; height:34px; display:flex; align-items:center; justify-content:center; padding:0; }
+  .play svg{ width:16px; height:16px; }
+  .tclock{ font-family:'JetBrains Mono',monospace; font-size:12px; color:var(--text); min-width:150px; }
+  .tclock .dim{ color:var(--muted); }
+  .tsel{ font-family:'JetBrains Mono',monospace; font-size:11.5px; color:var(--accent); }
+  .tl{ position:relative; height:56px; border-radius:var(--radius); background:#0f1013; border:1px solid var(--border); cursor:pointer; touch-action:none; user-select:none; }
+  .tl canvas{ position:absolute; inset:0; width:100%; height:100%; border-radius:var(--radius); opacity:.85; }
+  .tl-shade{ position:absolute; top:0; bottom:0; background:rgba(10,11,13,.72); pointer-events:none; }
+  .tl-sel{ position:absolute; top:-1px; bottom:-1px; border-top:2px solid var(--accent); border-bottom:2px solid var(--accent); pointer-events:none; }
+  .tl-h{ position:absolute; top:-4px; bottom:-4px; width:14px; margin-left:-7px; background:var(--accent); border-radius:4px; cursor:ew-resize; z-index:2; display:flex; align-items:center; justify-content:center; }
+  .tl-h::after{ content:''; width:2px; height:18px; background:#1b1406; border-radius:1px; opacity:.6; }
+  .tl-h.in{ border-top-right-radius:2px; border-bottom-right-radius:2px; }
+  .tl-ph{ position:absolute; top:-6px; bottom:-6px; width:2px; margin-left:-1px; background:#fff; pointer-events:none; z-index:3; box-shadow:0 0 0 1px rgba(0,0,0,.4); }
+  .tl-ph::before{ content:''; position:absolute; top:0; left:-5px; border:6px solid transparent; border-top-color:#fff; border-bottom:none; }
+  .transport.off{ opacity:.4; pointer-events:none; }
+
+  .toast{ position:fixed; bottom:22px; left:50%; transform:translateX(-50%) translateY(8px); background:var(--panel-2); border:1px solid var(--border); color:var(--text); padding:9px 16px; border-radius:var(--radius); font-size:12.5px; opacity:0; pointer-events:none; transition:opacity .18s,transform .18s; z-index:80; box-shadow:0 6px 20px rgba(0,0,0,.35); max-width:90vw; }
+  .toast.show{ opacity:1; transform:translateX(-50%) translateY(0); }
+
+  /* ---- Export modal ---- */
+  .modal{ position:fixed; inset:0; z-index:60; background:rgba(8,9,11,.66); display:flex; align-items:center; justify-content:center; padding:16px; }
+  .dialog{ width:min(460px,100%); background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:18px 18px 14px; box-shadow:0 12px 40px rgba(0,0,0,.5); }
+  .dialog h3{ margin:0 0 8px; font-size:15px; }
+  .dialog p{ margin:0 0 14px; font-size:12.5px; color:var(--muted); line-height:1.65; }
+  .dialog p.err{ color:var(--danger); }
+  .dialog-btns{ display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; }
+  .pbar{ height:8px; background:var(--panel-2); border:1px solid var(--border); border-radius:5px; overflow:hidden; margin-bottom:8px; }
+  .pbar i{ display:block; height:100%; width:0; background:var(--accent); transition:width .2s; }
+  .pinfo{ display:flex; justify-content:space-between; font-family:'JetBrains Mono',monospace; font-size:11.5px; color:var(--muted); margin-bottom:14px; }
+  .result-video{ width:100%; max-height:240px; background:#000; border-radius:var(--radius); margin-bottom:12px; display:block; }
+
+  ::-webkit-scrollbar{ width:9px; height:9px; }
+  ::-webkit-scrollbar-track{ background:transparent; }
+  ::-webkit-scrollbar-thumb{ background:#3a3d44; border-radius:5px; }
+
+  /* ---- 手機／窄螢幕：影片在上、時間軸、選項在下 ---- */
+  @media (max-width: 760px){
+    body{ overflow:auto; }
+    .app{ height:auto; min-height:100dvh; }
+    .topbar{ flex-wrap:wrap; gap:6px; padding:8px 10px; }
+    .fname{ order:10; flex:1 0 100%; }
+    .btn .lbl{ display:none; }
+    .main{ flex-direction:column; }
+    .work{ order:1; }
+    .stage{ flex:none; height:52dvh; }
+    .sidebar{ order:2; width:100%; border-right:none; border-top:1px solid var(--border); }
+    .transport{ padding:10px 10px 14px; }
+    .tclock{ min-width:0; }
+    .help-wrap{ display:none; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <div class="topbar">
+    <div class="title">影片<span>裁切台</span></div>
+    <div class="fname" id="fname"></div>
+    <div class="spacer"></div>
+    <a class="btn ghost" href="snap-studio.html" title="改圖片請到截圖工作台">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>
+      <span class="lbl">截圖工作台</span>
+    </a>
+    <button class="btn" id="btnOpen" title="開啟影片 (Ctrl+O)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M6 10l6-6 6 6"/><path d="M4 20h16"/></svg>
+      <span class="lbl">開啟影片</span>
+    </button>
+    <button class="btn primary" id="btnExport" title="匯出 MP4 (Ctrl+S)" disabled>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12"/><path d="M6 12l6 6 6-6"/><path d="M4 20h16"/></svg>
+      <span class="lbl">匯出 MP4</span>
+    </button>
+    <input type="file" id="fileInput" accept="video/*,.mkv,.mov,.webm,.mp4,.m4v" hidden>
+  </div>
+
+  <div class="main">
+    <div class="sidebar">
+      <div class="section">
+        <div class="section-label">裁畫面</div>
+        <div class="row">
+          <div class="chips" id="ratioChips">
+            <button class="chip on" data-r="free">自由</button>
+            <button class="chip" data-r="src">原比例</button>
+            <button class="chip" data-r="16:9">16:9</button>
+            <button class="chip" data-r="9:16">9:16</button>
+            <button class="chip" data-r="4:3">4:3</button>
+            <button class="chip" data-r="1:1">1:1</button>
+          </div>
+        </div>
+        <div class="row">
+          <div class="xywh">
+            <span>X</span><input class="num-input" id="cx" type="number" min="0" step="2">
+            <span>Y</span><input class="num-input" id="cy" type="number" min="0" step="2">
+            <span>寬</span><input class="num-input" id="cw" type="number" min="16" step="2">
+            <span>高</span><input class="num-input" id="ch" type="number" min="16" step="2">
+          </div>
+        </div>
+        <div class="row">
+          <button class="btn small" id="btnFull">整個畫面（不裁）</button>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="section-label">剪頭尾</div>
+        <div class="trow">
+          <span class="tl-label">起點</span>
+          <input class="num-input" id="inTxt" type="text" spellcheck="false">
+          <button class="btn small" id="btnSetIn" title="把起點設在播放頭 (I)">設在這 I</button>
+        </div>
+        <div class="trow">
+          <span class="tl-label">終點</span>
+          <input class="num-input" id="outTxt" type="text" spellcheck="false">
+          <button class="btn small" id="btnSetOut" title="把終點設在播放頭 (O)">設在這 O</button>
+        </div>
+        <div class="note">時間可以直接打，例如 <b>1:05.5</b> 或 <b>65.5</b>（秒）。</div>
+      </div>
+
+      <div class="section">
+        <div class="section-label">輸出</div>
+        <div class="row">
+          <div class="row-label">尺寸</div>
+          <div class="seg" id="segSize">
+            <button data-v="orig" class="on">原尺寸</button>
+            <button data-v="1080">最大 1080p</button>
+            <button data-v="720">最大 720p</button>
+          </div>
+        </div>
+        <div class="row">
+          <div class="row-label">畫質</div>
+          <div class="seg" id="segQuality">
+            <button data-v="medium">省空間</button>
+            <button data-v="high" class="on">清楚</button>
+            <button data-v="very-high">最清楚</button>
+          </div>
+        </div>
+        <div class="row">
+          <div class="row-label">聲音</div>
+          <div class="seg" id="segAudio">
+            <button data-v="keep" class="on">保留</button>
+            <button data-v="mute">拿掉</button>
+          </div>
+        </div>
+        <div class="info" id="infoBox">還沒開影片</div>
+      </div>
+
+      <div class="section help-wrap">
+        <details class="help">
+          <summary>快捷鍵與說明</summary>
+          <div class="help-body">
+            <h4>播放</h4>
+            <kbd>空白鍵</kbd> 播放／暫停（播到終點會停）<br>
+            <kbd>←</kbd><kbd>→</kbd> 前後一格　<kbd>Shift</kbd>＋方向鍵 前後 1 秒<br>
+            <kbd>Home</kbd><kbd>End</kbd> 跳到起點／終點
+            <h4>剪頭尾</h4>
+            <kbd>I</kbd> 起點設在播放頭　<kbd>O</kbd> 終點設在播放頭<br>
+            也可以直接拖時間軸上的兩個黃色把手
+            <h4>裁畫面</h4>
+            在畫面上拖框；框外拖曳＝重拉一個。選了比例後只能拉四個角。
+            <h4>檔案</h4>
+            <kbd>Ctrl</kbd>+<kbd>O</kbd> 開啟　<kbd>Ctrl</kbd>+<kbd>S</kbd> 匯出<br>
+            影片不會上傳，全部在這台電腦裡處理。超過 5 分鐘的片段會先問你要存在哪裡。
+          </div>
+        </details>
+      </div>
+      <div class="ver" id="verLabel"></div>
+    </div>
+
+    <div class="work">
+      <div class="stage" id="stage">
+        <div class="dropzone" id="dropzone">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="15" height="14" rx="2"/><path d="M17 10l5-3v10l-5-3"/></svg>
+          <h2>把影片拖進來</h2>
+          <p>或按下面的按鈕選檔案。MP4、MOV、MKV、WebM 都可以。<br>影片不會上傳，全部在這台電腦裡處理。</p>
+          <button class="btn primary" id="btnOpen2">開啟影片</button>
+          <p class="warn" id="envWarn" hidden></p>
+        </div>
+        <div class="vbox" id="vbox" hidden>
+          <video id="video" playsinline preload="auto"></video>
+          <canvas id="fbCanvas" hidden></canvas>
+          <canvas id="overlay"></canvas>
+          <div class="fb-note" id="fbNote" hidden>這種格式瀏覽器不能直接播放：只能拖時間軸看畫面，匯出不受影響</div>
+        </div>
+      </div>
+
+      <div class="transport off" id="transport">
+        <div class="tbar">
+          <button class="btn play" id="btnPlay" title="播放／暫停（空白鍵）">
+            <svg id="icoPlay" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg>
+            <svg id="icoPause" viewBox="0 0 24 24" fill="currentColor" hidden><rect x="6" y="4.5" width="4" height="15" rx="1"/><rect x="14" y="4.5" width="4" height="15" rx="1"/></svg>
+          </button>
+          <span class="tclock" id="tclock">0:00.00 <span class="dim">/ 0:00.00</span></span>
+          <div class="spacer"></div>
+          <span class="tsel" id="tsel"></span>
+        </div>
+        <div class="tl" id="tl">
+          <canvas id="thumbs"></canvas>
+          <div class="tl-shade" id="shadeL"></div>
+          <div class="tl-shade" id="shadeR"></div>
+          <div class="tl-sel" id="tlSel"></div>
+          <div class="tl-h in" id="hIn" title="起點（拖曳）"></div>
+          <div class="tl-h out" id="hOut" title="終點（拖曳）"></div>
+          <div class="tl-ph" id="tlPh"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="exportModal" hidden>
+  <div class="dialog">
+    <h3 id="exTitle">匯出中…</h3>
+    <div id="exRunning">
+      <div class="pbar"><i id="exBar"></i></div>
+      <div class="pinfo"><span id="exPct">0%</span><span id="exEta"></span></div>
+      <p id="exNote">匯出時請不要關掉這個分頁。</p>
+      <div class="dialog-btns"><button class="btn" id="btnCancel">取消</button></div>
+    </div>
+    <div id="exDone" hidden>
+      <video class="result-video" id="resultVideo" controls playsinline hidden></video>
+      <p id="exSummary"></p>
+      <div class="dialog-btns">
+        <button class="btn" id="btnCloseEx">關閉</button>
+        <button class="btn primary" id="btnDownload" hidden>下載</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="video-lib/mediabunny-1.66.5.min.js"></script>
+<script>
+(() => {
+  'use strict';
+  const PAGE_VERSION = '2026-12-03a';
+  const M = window.Mediabunny;
+
+  // ================= State（全部宣告在最上面，避免 TDZ） =================
+  let file = null, input = null, vtrack = null, hasAudio = false;
+  let srcW = 0, srcH = 0, T0 = 0, T1 = 0, srcInfo = '';
+  let crop = null;                 // {x,y,w,h} 來源像素；只有 setCrop() 寫
+  let ratio = 'free';              // 只有 setRatio() 寫
+  let inT = 0, outT = 0;           // 只有 setRange() 寫
+  const opt = { size:'orig', quality:'high', audio:'keep' };
+  let view = { s:1 };              // 來源像素 → 畫面 CSS 像素；只有 layout() 寫
+  let cropDrag = null;             // 裁切框手勢
+  let tlDrag = null;               // 時間軸手勢 {kind:'in'|'out'|'ph'}
+  let nativeOK = true;             // <video> 能不能播
+  let fbSink = null, fbTime = 0, fbBusy = false, fbWant = null;
+  let exporting = null;            // {conv, stream, canceled}
+  let resultURL = null, resultName = '';
+  let loadJob = 0;
+  let videoURL = null;
+  let toastTimer = 0;
+  let playRaf = 0;
+
+  const $ = id => document.getElementById(id);
+  const stage = $('stage'), vbox = $('vbox'), video = $('video'), overlay = $('overlay'), octx = overlay.getContext('2d');
+  const fbCanvas = $('fbCanvas'), fbctx = fbCanvas.getContext('2d');
+  const tl = $('tl'), thumbs = $('thumbs');
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const even = v => Math.floor(v / 2) * 2;
+  const IS_TOUCH = matchMedia('(pointer:coarse)').matches;
+
+  // ================= 小工具 =================
+  function toast(msg, ms = 2600){
+    const t = $('toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms);
+  }
+  function fmt(sec, dp = 2){
+    if(!isFinite(sec)) sec = 0;
+    sec = Math.max(0, sec);
+    const m = Math.floor(sec / 60), s = sec - m * 60;
+    const ss = s.toFixed(dp).padStart(dp ? 3 + dp : 2, '0');
+    return m + ':' + ss;
+  }
+  function parseTime(str){
+    str = String(str).trim().replace('：', ':');
+    if(!str) return NaN;
+    const parts = str.split(':').map(Number);
+    if(parts.some(n => !isFinite(n))) return NaN;
+    return parts.reduce((acc, n) => acc * 60 + n, 0);
+  }
+  function fmtBytes(b){
+    if(b >= 1e9) return (b / 1e9).toFixed(2) + ' GB';
+    if(b >= 1e6) return (b / 1e6).toFixed(1) + ' MB';
+    return Math.max(1, Math.round(b / 1e3)) + ' KB';
+  }
+  function ratioValue(r){
+    if(r === 'free') return 0;
+    if(r === 'src') return srcW / srcH;
+    const [a, b] = r.split(':').map(Number); return a / b;
+  }
+
+  // ================= 環境檢查 =================
+  function envProblem(){
+    if(!M) return '影片引擎沒有載入（video-lib 資料夾不見了？）。';
+    if(typeof VideoEncoder === 'undefined' || typeof VideoDecoder === 'undefined')
+      return '這個瀏覽器不支援影片編碼。請用電腦版 Chrome 或 Edge 開這一頁。';
+    return '';
+  }
+
+  // ================= 載入影片 =================
+  async function loadFile(f){
+    if(!f) return;
+    if(exporting){ toast('匯出中，等它跑完再開新的影片'); return; }
+    const prob = envProblem();
+    if(prob){ toast(prob, 4000); return; }
+    const job = ++loadJob;
+    toast('讀取中…', 1500);
+    let inp, vt, at, w, h, t0, t1, codec, canDec, fmtName;
+    try{
+      inp = new M.Input({ formats:M.ALL_FORMATS, source:new M.BlobSource(f) });
+      vt = await inp.getPrimaryVideoTrack();
+      if(!vt){ throw new Error('NOVIDEO'); }
+      at = await inp.getPrimaryAudioTrack();
+      [w, h, t0, t1, codec, canDec, fmtName] = await Promise.all([
+        vt.getDisplayWidth(), vt.getDisplayHeight(), vt.getFirstTimestamp(), inp.computeDuration(),
+        vt.getCodec(), vt.canDecode(), inp.getFormat().then(x => x.name)
+      ]);
+    }catch(e){
+      if(job !== loadJob) return;
+      console.error(e);
+      toast(e && e.message === 'NOVIDEO' ? '這個檔案裡沒有影片' : '讀不出這個檔案，可能不是影片或格式不支援', 4000);
+      return;
+    }
+    if(job !== loadJob) return;
+    if(!canDec){
+      toast('瀏覽器解不開這支影片的編碼（' + (codec || '未知') + '）。iPhone 的 HEVC 影片在部分電腦上會這樣。', 6000);
+      return;
+    }
+    // ---- 讀取成功，換掉舊的 ----
+    if(input){ try{ input.dispose(); }catch(_){} }
+    file = f; input = inp; vtrack = vt; hasAudio = !!at;
+    srcW = w; srcH = h; T0 = Math.max(0, t0); T1 = Math.max(T0 + 0.05, t1);
+    srcInfo = fmtName + ' · ' + (codec || '?') + (at ? ' + ' + ((await at.getCodec()) || '?') : ' · 無聲音');
+    $('fname').textContent = f.name;
+    $('fname').title = f.name;
+    fbSink = null; fbWant = null;
+
+    // 預覽：先試 <video>，不能播就改用 Mediabunny 一格一格畫
+    nativeOK = true;
+    if(videoURL) URL.revokeObjectURL(videoURL);
+    videoURL = URL.createObjectURL(f);
+    video.hidden = false; fbCanvas.hidden = true; $('fbNote').hidden = true;
+    const ok = await new Promise(res => {
+      const done = v => { video.onloadeddata = video.onerror = null; res(v); };
+      video.onloadeddata = () => done(true);
+      video.onerror = () => done(false);
+      video.src = videoURL;
+      setTimeout(() => done(video.readyState >= 2), 8000);
+    });
+    if(job !== loadJob) return;
+    if(!ok){
+      nativeOK = false;
+      video.removeAttribute('src'); video.load(); video.hidden = true;
+      fbCanvas.hidden = false; $('fbNote').hidden = false;
+      const fw = Math.min(srcW, 1280);
+      fbSink = new M.CanvasSink(vtrack, { width:fw, height:Math.round(fw * srcH / srcW), fit:'fill' });
+      fbCanvas.width = fw; fbCanvas.height = Math.round(fw * srcH / srcW);
+    }
+
+    $('dropzone').hidden = true; vbox.hidden = false;
+    $('transport').classList.remove('off');
+    $('btnExport').disabled = false;
+    $('btnPlay').disabled = !nativeOK;
+
+    // model 先設好，再畫
+    ratio = 'free';
+    setRatioChips();
+    setCrop({ x:0, y:0, w:srcW, h:srcH });
+    setRange(T0, T1);
+    layout();
+    seek(T0);
+    buildThumbs(job);
+  }
+
+  // ================= 換算（唯一的座標換算） =================
+  function layout(){
+    if(!srcW) return;
+    const pad = IS_TOUCH ? 10 : 24;
+    const aw = Math.max(50, stage.clientWidth - pad * 2), ah = Math.max(50, stage.clientHeight - pad * 2);
+    view.s = Math.min(aw / srcW, ah / srcH, 2);
+    const w = Math.round(srcW * view.s), h = Math.round(srcH * view.s);
+    vbox.style.width = w + 'px'; vbox.style.height = h + 'px';
+    vbox.style.left = Math.round((stage.clientWidth - w) / 2) + 'px';
+    vbox.style.top = Math.round((stage.clientHeight - h) / 2) + 'px';
+    const dpr = window.devicePixelRatio || 1;
+    overlay.width = Math.round(w * dpr); overlay.height = Math.round(h * dpr);
+    octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawOverlay();
+    renderTimeline();
+  }
+  const toView = v => v * view.s;
+  function evtToSrc(e){
+    const r = overlay.getBoundingClientRect();
+    return { x:(e.clientX - r.left) / view.s, y:(e.clientY - r.top) / view.s };
+  }
+
+  // ================= 裁畫面 =================
+  // 匯出時真正用的矩形（偶數、至少 16）
+  function exportRect(){
+    const x = even(clamp(crop.x, 0, srcW - 16)), y = even(clamp(crop.y, 0, srcH - 16));
+    const w = Math.max(16, even(Math.min(crop.w + (crop.x - x), srcW - x)));
+    const h = Math.max(16, even(Math.min(crop.h + (crop.y - y), srcH - y)));
+    return { x, y, w, h };
+  }
+  function outputSize(r){
+    if(opt.size === 'orig') return { w:r.w, h:r.h, scaled:false };
+    const long = opt.size === '1080' ? 1920 : 1280, short = opt.size === '1080' ? 1080 : 720;
+    const [lw, lh] = r.w >= r.h ? [long, short] : [short, long];
+    const k = Math.min(1, lw / r.w, lh / r.h);
+    if(k >= 1) return { w:r.w, h:r.h, scaled:false };
+    return { w:Math.max(16, even(Math.round(r.w * k))), h:Math.max(16, even(Math.round(r.h * k))), scaled:true };
+  }
+  function setCrop(r){
+    const MIN = 16;
+    let w = clamp(r.w, MIN, srcW), h = clamp(r.h, MIN, srcH);
+    let x = clamp(r.x, 0, srcW - w), y = clamp(r.y, 0, srcH - h);
+    crop = { x:Math.round(x), y:Math.round(y), w:Math.round(w), h:Math.round(h) };
+    // model 改完，才刷新畫面
+    drawOverlay(); syncCropInputs(); renderInfo();
+  }
+  function setRatio(r){
+    ratio = r;
+    setRatioChips();
+    const R = ratioValue(r);
+    if(!R || !crop) { drawOverlay(); return; }
+    // 面積大致不變、中心不動，換成新比例；放不下就縮
+    const cx = crop.x + crop.w / 2, cy = crop.y + crop.h / 2;
+    let w = Math.sqrt(crop.w * crop.h * R), h = w / R;
+    const k = Math.min(1, srcW / w, srcH / h); w *= k; h *= k;
+    setCrop({ x:cx - w / 2, y:cy - h / 2, w, h });
+  }
+  function setRatioChips(){
+    document.querySelectorAll('#ratioChips .chip').forEach(c => c.classList.toggle('on', c.dataset.r === ratio));
+  }
+  function syncCropInputs(){
+    const r = exportRect();
+    $('cx').value = r.x; $('cy').value = r.y; $('cw').value = r.w; $('ch').value = r.h;
+  }
+  function onCropInput(){
+    const R = ratioValue(ratio);
+    let x = +$('cx').value, y = +$('cy').value, w = +$('cw').value, h = +$('ch').value;
+    if(![x, y, w, h].every(isFinite)){ syncCropInputs(); return; }
+    if(R){
+      if(this.id === 'ch') w = h * R; else h = w / R;
+      const k = Math.min(1, srcW / w, srcH / h); w *= k; h *= k;
+    }
+    setCrop({ x, y, w, h });
+  }
+
+  function handlesFor(){
+    const all = ['nw','n','ne','e','se','s','sw','w'];
+    return ratioValue(ratio) ? ['nw','ne','se','sw'] : all;
+  }
+  function handlePos(k, r){
+    const x = { w:r.x, n:r.x + r.w / 2, s:r.x + r.w / 2, e:r.x + r.w }, y = { n:r.y, w:r.y + r.h / 2, e:r.y + r.h / 2, s:r.y + r.h };
+    const hx = k.includes('w') ? r.x : k.includes('e') ? r.x + r.w : x[k];
+    const hy = k.includes('n') ? r.y : k.includes('s') ? r.y + r.h : y[k];
+    return { x:hx, y:hy };
+  }
+  function hitTest(p){
+    if(!crop) return 'new';
+    const tol = (IS_TOUCH ? 18 : 9) / view.s;
+    for(const k of handlesFor()){
+      const h = handlePos(k, crop);
+      if(Math.abs(p.x - h.x) <= tol && Math.abs(p.y - h.y) <= tol) return k;
+    }
+    const full = crop.w >= srcW && crop.h >= srcH;          // 還沒裁＝拖曳就是拉新框
+    if(!full && p.x >= crop.x && p.x <= crop.x + crop.w && p.y >= crop.y && p.y <= crop.y + crop.h) return 'move';
+    return 'new';
+  }
+  const CURSORS = { nw:'nwse-resize', se:'nwse-resize', ne:'nesw-resize', sw:'nesw-resize', n:'ns-resize', s:'ns-resize', e:'ew-resize', w:'ew-resize', move:'move', new:'crosshair' };
+
+  // 以固定錨點 (ax,ay) 拉到 (px,py)；有比例時鎖比例
+  function rectFromAnchor(ax, ay, px, py){
+    const R = ratioValue(ratio);
+    const sx = px >= ax ? 1 : -1, sy = py >= ay ? 1 : -1;
+    let w = Math.abs(px - ax), h = Math.abs(py - ay);
+    const maxW = sx > 0 ? srcW - ax : ax, maxH = sy > 0 ? srcH - ay : ay;
+    if(R){
+      if(w / Math.max(h, 1e-6) > R) w = h * R; else h = w / R;
+      if(w > maxW){ w = maxW; h = w / R; }
+      if(h > maxH){ h = maxH; w = h * R; }
+    }else{
+      w = Math.min(w, maxW); h = Math.min(h, maxH);
+    }
+    return { x:sx > 0 ? ax : ax - w, y:sy > 0 ? ay : ay - h, w, h };
+  }
+
+  overlay.addEventListener('pointerdown', e => {
+    if(!crop || exporting) return;
+    e.preventDefault();
+    const p = evtToSrc(e);
+    const mode = hitTest(p);
+    overlay.setPointerCapture(e.pointerId);
+    const r = { ...crop };
+    let ax = 0, ay = 0;
+    if(mode === 'new'){ ax = clamp(p.x, 0, srcW); ay = clamp(p.y, 0, srcH); }
+    else if(mode !== 'move'){
+      // 錨點＝對面的角／邊
+      ax = mode.includes('w') ? r.x + r.w : r.x;
+      ay = mode.includes('n') ? r.y + r.h : r.y;
+    }
+    cropDrag = { mode, start:p, r0:r, ax, ay, moved:false };
+  });
+  overlay.addEventListener('pointermove', e => {
+    if(!crop) return;
+    const p = evtToSrc(e);
+    if(!cropDrag){ overlay.style.cursor = CURSORS[hitTest(p)]; return; }
+    const d = cropDrag, r0 = d.r0;
+    if(Math.abs(p.x - d.start.x) + Math.abs(p.y - d.start.y) > 2 / view.s) d.moved = true;
+    if(!d.moved) return;
+    if(d.mode === 'move'){
+      setCrop({ x:r0.x + p.x - d.start.x, y:r0.y + p.y - d.start.y, w:r0.w, h:r0.h });
+    }else if(d.mode === 'new' || d.mode.length === 2){
+      const q = { x:clamp(p.x, 0, srcW), y:clamp(p.y, 0, srcH) };
+      setCrop(rectFromAnchor(d.ax, d.ay, q.x, q.y));
+    }else{
+      // 單邊（只有自由比例才有）
+      let { x, y, w, h } = r0;
+      const q = { x:clamp(p.x, 0, srcW), y:clamp(p.y, 0, srcH) };
+      if(d.mode === 'e'){ w = q.x - x; }
+      if(d.mode === 'w'){ w = x + w - q.x; x = q.x; }
+      if(d.mode === 's'){ h = q.y - y; }
+      if(d.mode === 'n'){ h = y + h - q.y; y = q.y; }
+      if(w < 16){ if(d.mode === 'w') x -= 16 - w; w = 16; }
+      if(h < 16){ if(d.mode === 'n') y -= 16 - h; h = 16; }
+      setCrop({ x, y, w, h });
+    }
+  });
+  function endCropDrag(){
+    if(!cropDrag) return;
+    const d = cropDrag; cropDrag = null;
+    if(d.mode === 'new' && (!d.moved || crop.w < 16 || crop.h < 16)) setCrop(d.r0);   // 只點一下＝不改
+  }
+  overlay.addEventListener('pointerup', endCropDrag);
+  overlay.addEventListener('pointercancel', endCropDrag);
+
+  function drawOverlay(){
+    const W = overlay.width / (window.devicePixelRatio || 1), H = overlay.height / (window.devicePixelRatio || 1);
+    octx.clearRect(0, 0, W, H);
+    if(!crop) return;
+    const full = crop.x === 0 && crop.y === 0 && crop.w === srcW && crop.h === srcH;
+    const x = toView(crop.x), y = toView(crop.y), w = toView(crop.w), h = toView(crop.h);
+    if(!full){
+      octx.fillStyle = 'rgba(8,9,11,.6)';
+      octx.beginPath(); octx.rect(0, 0, W, H); octx.rect(x, y, w, h); octx.fill('evenodd');
+    }
+    // 三等分線
+    octx.strokeStyle = 'rgba(255,255,255,.28)'; octx.lineWidth = 1;
+    octx.beginPath();
+    for(let i = 1; i < 3; i++){
+      octx.moveTo(x + w * i / 3, y); octx.lineTo(x + w * i / 3, y + h);
+      octx.moveTo(x, y + h * i / 3); octx.lineTo(x + w, y + h * i / 3);
+    }
+    octx.stroke();
+    octx.strokeStyle = '#e0a336'; octx.lineWidth = 2;
+    octx.strokeRect(x + 1, y + 1, Math.max(0, w - 2), Math.max(0, h - 2));
+    const hs = IS_TOUCH ? 14 : 9;
+    octx.fillStyle = '#e0a336';
+    for(const k of handlesFor()){
+      const p = handlePos(k, crop);
+      const hx = clamp(toView(p.x), hs / 2, W - hs / 2), hy = clamp(toView(p.y), hs / 2, H - hs / 2);
+      octx.fillRect(hx - hs / 2, hy - hs / 2, hs, hs);
+    }
+    // 尺寸標籤
+    const r = exportRect();
+    const label = r.w + ' × ' + r.h;
+    octx.font = '600 12px "JetBrains Mono",monospace';
+    const tw = octx.measureText(label).width + 12;
+    const lx = clamp(x + 6, 2, W - tw - 2), ly = y + h + 24 <= H ? y + h + 4 : clamp(y + 6, 2, H - 22);
+    octx.fillStyle = 'rgba(20,21,24,.85)'; octx.fillRect(lx, ly, tw, 20);
+    octx.fillStyle = '#e0a336'; octx.fillText(label, lx + 6, ly + 14);
+  }
+
+  // ================= 剪頭尾 =================
+  const MIN_LEN = 0.1;
+  function setRange(a, b, moved){
+    a = clamp(a, T0, T1); b = clamp(b, T0, T1);
+    if(b - a < MIN_LEN){
+      if(moved === 'out') b = Math.min(T1, a + MIN_LEN), a = Math.min(a, b - MIN_LEN);
+      else a = Math.max(T0, b - MIN_LEN), b = Math.max(b, a + MIN_LEN);
+    }
+    inT = a; outT = b;
+    renderTimeline(); syncRangeInputs(); renderInfo();
+  }
+  function syncRangeInputs(){
+    if(document.activeElement !== $('inTxt')) $('inTxt').value = fmt(inT - T0);
+    if(document.activeElement !== $('outTxt')) $('outTxt').value = fmt(outT - T0);
+    $('tsel').textContent = '選取 ' + fmt(outT - inT);
+  }
+  function onRangeText(which){
+    const el = which === 'in' ? $('inTxt') : $('outTxt');
+    const t = parseTime(el.value);
+    if(!isFinite(t)){ toast('看不懂這個時間，例如 1:05.5 或 65.5'); syncRangeInputs(); return; }
+    if(which === 'in') setRange(T0 + t, outT, 'in'); else setRange(inT, T0 + t, 'out');
+    el.value = fmt((which === 'in' ? inT : outT) - T0);
+    seek(which === 'in' ? inT : outT);
+  }
+
+  // ================= 播放頭（屬於 <video>，其他人只能 seek） =================
+  function curTime(){ return nativeOK ? video.currentTime : fbTime; }
+  function seek(t){
+    t = clamp(t, T0, T1);
+    if(nativeOK){ try{ video.currentTime = t; }catch(_){} }
+    else { fbTime = t; fbDraw(t); }
+    renderPlayhead(t);
+  }
+  async function fbDraw(t){
+    fbWant = t;
+    if(fbBusy || !fbSink) return;
+    fbBusy = true;
+    while(fbWant !== null){
+      const want = fbWant; fbWant = null;
+      try{
+        const wc = await fbSink.getCanvas(Math.max(want, T0));
+        if(wc){ fbctx.drawImage(wc.canvas, 0, 0, fbCanvas.width, fbCanvas.height); }
+      }catch(e){ console.warn(e); }
+    }
+    fbBusy = false;
+  }
+  function togglePlay(){
+    if(!nativeOK || !vtrack) return;
+    if(video.paused){
+      if(video.currentTime >= outT - 0.04 || video.currentTime < inT - 0.001) video.currentTime = inT;
+      video.play().catch(() => {});
+    }else video.pause();
+  }
+  function playLoop(){
+    playRaf = 0;
+    if(video.paused) return;
+    if(video.currentTime >= outT){ video.pause(); video.currentTime = outT; }
+    renderPlayhead();
+    playRaf = requestAnimationFrame(playLoop);
+  }
+  video.addEventListener('play', () => { $('icoPlay').hidden = true; $('icoPause').hidden = false; if(!playRaf) playRaf = requestAnimationFrame(playLoop); });
+  video.addEventListener('pause', () => { $('icoPlay').hidden = false; $('icoPause').hidden = true; renderPlayhead(); });
+  video.addEventListener('timeupdate', () => renderPlayhead());   // 只畫，不寫 inT/outT
+  video.addEventListener('seeked', () => renderPlayhead());
+
+  function step(dt){
+    if(!vtrack) return;
+    if(nativeOK && !video.paused) video.pause();
+    seek(curTime() + dt);
+  }
+
+  // ================= 時間軸 =================
+  const tToX = t => (t - T0) / (T1 - T0) * tl.clientWidth;
+  const xToT = x => T0 + clamp(x / tl.clientWidth, 0, 1) * (T1 - T0);
+  function renderTimeline(){
+    if(!srcW) return;
+    const xi = tToX(inT), xo = tToX(outT), W = tl.clientWidth;
+    $('shadeL').style.left = '0px'; $('shadeL').style.width = xi + 'px';
+    $('shadeR').style.left = xo + 'px'; $('shadeR').style.width = Math.max(0, W - xo) + 'px';
+    $('tlSel').style.left = xi + 'px'; $('tlSel').style.width = Math.max(0, xo - xi) + 'px';
+    $('hIn').style.left = xi + 'px'; $('hOut').style.left = xo + 'px';
+    renderPlayhead();
+  }
+  function renderPlayhead(t){
+    if(!srcW) return;
+    if(t === undefined) t = curTime();
+    $('tlPh').style.left = tToX(clamp(t, T0, T1)) + 'px';
+    $('tclock').innerHTML = fmt(t - T0) + ' <span class="dim">/ ' + fmt(T1 - T0) + '</span>';
+  }
+  tl.addEventListener('pointerdown', e => {
+    if(!vtrack || exporting) return;
+    e.preventDefault();
+    tl.setPointerCapture(e.pointerId);
+    const kind = e.target === $('hIn') ? 'in' : e.target === $('hOut') ? 'out' : 'ph';
+    tlDrag = { kind };
+    if(nativeOK && !video.paused) video.pause();
+    tlMove(e);
+  });
+  function tlMove(e){
+    if(!tlDrag) return;
+    const r = tl.getBoundingClientRect();
+    const t = xToT(e.clientX - r.left);
+    if(tlDrag.kind === 'in'){ setRange(t, outT, 'in'); seek(inT); }
+    else if(tlDrag.kind === 'out'){ setRange(inT, t, 'out'); seek(outT); }
+    else seek(t);
+  }
+  tl.addEventListener('pointermove', tlMove);
+  tl.addEventListener('pointerup', () => { tlDrag = null; });
+  tl.addEventListener('pointercancel', () => { tlDrag = null; });
+
+  async function buildThumbs(job){
+    const W = tl.clientWidth, H = tl.clientHeight;
+    const dpr = window.devicePixelRatio || 1;
+    thumbs.width = Math.round(W * dpr); thumbs.height = Math.round(H * dpr);
+    const ctx = thumbs.getContext('2d');
+    ctx.clearRect(0, 0, thumbs.width, thumbs.height);
+    const th = thumbs.height;
+    const n = Math.max(1, Math.min(40, Math.ceil(thumbs.width / Math.max(8, th * srcW / srcH))));
+    const tw = Math.ceil(thumbs.width / n);           // 直式影片縮圖太窄時，放寬（cover 裁切）鋪滿整條
+    const times = Array.from({ length:n }, (_, i) => T0 + (i + 0.5) / n * (T1 - T0));
+    try{
+      const sink = new M.CanvasSink(vtrack, { width:tw, height:th, fit:'cover' });
+      let i = 0;
+      for await (const wc of sink.canvasesAtTimestamps(times)){
+        if(job !== loadJob) return;
+        if(wc) ctx.drawImage(wc.canvas, i * tw, 0, tw, th);
+        i++;
+      }
+    }catch(e){ console.warn('thumbs', e); }
+  }
+
+  // ================= 資訊欄 =================
+  function renderInfo(){
+    if(!crop){ $('infoBox').textContent = '還沒開影片'; return; }
+    const r = exportRect(), o = outputSize(r);
+    $('infoBox').innerHTML =
+      '來源 <b>' + srcW + '×' + srcH + '</b> · ' + fmt(T1 - T0) + '<br>' +
+      srcInfo + '<br>' +
+      '輸出 <b>' + o.w + '×' + o.h + '</b> · <b>' + fmt(outT - inT) + '</b><br>' +
+      'MP4（H.264' + (opt.audio === 'keep' && hasAudio ? ' + AAC' : '，無聲音') + '）';
+  }
+
+  // ================= 匯出 =================
+  const STREAM_SECONDS = 300;          // 超過 5 分鐘：直接寫到硬碟，不放記憶體
+  function baseName(){ return (file ? file.name.replace(/\.[^.]+$/, '') : 'video'); }
+  function onExportClick(){
+    if(!vtrack || exporting) return;
+    if(nativeOK && !video.paused) video.pause();
+    const len = outT - inT;
+    const name = baseName() + '-裁切.mp4';
+    const bigSel = len > STREAM_SECONDS || (file.size * len / (T1 - T0)) > 700e6;
+    let handleP = null;
+    // showSaveFilePicker 必須在點擊的同一拍呼叫（還沒有任何 await）
+    if(bigSel && 'showSaveFilePicker' in window){
+      handleP = window.showSaveFilePicker({ suggestedName:name, types:[{ description:'MP4 影片', accept:{ 'video/mp4':['.mp4'] } }] });
+    }
+    runExport(name, handleP, bigSel);
+  }
+
+  async function runExport(name, handleP, bigSel){
+    let writable = null;
+    if(handleP){
+      try{ const h = await handleP; writable = await h.createWritable(); }
+      catch(e){ if(e && e.name === 'AbortError') return; toast('沒辦法存到那裡：' + (e && e.message || e), 4000); return; }
+    }
+    const r = exportRect(), o = outputSize(r);
+    const trimmed = inT > T0 + 0.001 || outT < T1 - 0.001;
+    exporting = { conv:null, stream:!!writable, canceled:false, t0:performance.now() };
+    showExportRunning(bigSel && !writable);
+    let output = null;
+    try{
+      const codec = await M.getFirstEncodableVideoCodec(['avc'], { width:o.w, height:o.h });
+      if(!codec) throw userErr('這個瀏覽器沒辦法輸出 ' + o.w + '×' + o.h + ' 的 H.264 影片。試試看「最大 1080p」。');
+      const target = writable ? new M.StreamTarget(writable, { chunked:true, chunkSize:8 * 1024 * 1024 }) : new M.BufferTarget();
+      output = new M.Output({ format:new M.Mp4OutputFormat(), target });
+      const vopt = { codec:'avc', forceTranscode:true, quality:new M.Quality(opt.quality), crop:{ left:r.x, top:r.y, width:r.w, height:r.h } };
+      if(o.scaled){ vopt.width = o.w; vopt.height = o.h; vopt.fit = 'fill'; }
+      const aopt = opt.audio === 'mute' ? { discard:true } : { codec:'aac' };
+      const conv = await M.Conversion.init({ input, output, video:vopt, audio:aopt, trim:trimmed ? { start:inT, end:outT } : undefined });
+      exporting.conv = conv;
+      const lostV = conv.discardedTracks.find(d => d.track.type === 'video');
+      if(lostV) throw userErr('影片軌沒辦法轉（' + lostV.reason + '）。');
+      const lostA = hasAudio && opt.audio === 'keep' && conv.discardedTracks.some(d => d.track.type === 'audio');
+      conv.onProgress = p => updateProgress(p);
+      if(exporting.canceled) throw new M.ConversionCanceledError();
+      await conv.execute();
+      const ms = performance.now() - exporting.t0;
+      let blob = null, size = 0;
+      if(!writable){ blob = new Blob([output.target.buffer], { type:'video/mp4' }); size = blob.size; }
+      showExportDone({ blob, size, name, o, len:outT - inT, ms, lostA, stream:!!writable });
+    }catch(e){
+      const canceled = (M.ConversionCanceledError && e instanceof M.ConversionCanceledError) || (exporting && exporting.canceled);
+      if(canceled){
+        hideExport();
+        toast(writable ? '已取消。選的那個位置可能留下一個沒做完的檔案，請自己刪掉。' : '已取消', writable ? 6000 : 2200);
+      }else{
+        console.error(e);
+        if(output && output.state !== 'finalized'){ try{ await output.cancel(); }catch(_){} }
+        showExportError(e && e.userMsg ? e.userMsg : '匯出失敗：' + (e && e.message || e));
+      }
+    }finally{
+      exporting = null;
+    }
+  }
+  function userErr(msg){ const e = new Error(msg); e.userMsg = msg; return e; }
+
+  function showExportRunning(bigNoPicker){
+    $('exportModal').hidden = false;
+    $('exTitle').textContent = '匯出中…';
+    $('exRunning').hidden = false; $('exDone').hidden = true;
+    $('exBar').style.width = '0%'; $('exPct').textContent = '0%'; $('exEta').textContent = '';
+    $('exNote').className = '';
+    $('exNote').textContent = bigNoPicker
+      ? '片段很長，這個瀏覽器只能先放在記憶體裡，可能會跑不動。匯出時請不要關掉這個分頁。'
+      : '匯出時請不要關掉這個分頁；切到別的分頁可能會變慢。';
+    $('btnCancel').disabled = false;
+  }
+  function updateProgress(p){
+    if(!exporting) return;
+    const pct = Math.round(p * 100);
+    $('exBar').style.width = pct + '%'; $('exPct').textContent = pct + '%';
+    const el = (performance.now() - exporting.t0) / 1000;
+    if(p > 0.03 && p < 1){ $('exEta').textContent = '還要約 ' + fmt(el * (1 - p) / p, 0); }
+  }
+  function showExportDone(res){
+    if(resultURL){ URL.revokeObjectURL(resultURL); resultURL = null; }
+    $('exTitle').textContent = '做好了';
+    $('exRunning').hidden = true; $('exDone').hidden = false;
+    const rv = $('resultVideo');
+    const parts = [res.o.w + '×' + res.o.h, fmt(res.len)];
+    if(res.size) parts.push(fmtBytes(res.size));
+    parts.push('花了 ' + fmt(res.ms / 1000, 0));
+    let html = parts.join(' · ');
+    if(res.stream) html += '<br>已經存到你選的位置。';
+    if(res.lostA) html += '<br><span style="color:var(--danger)">原本的聲音沒辦法轉成 MP4 用的格式，這個檔案沒有聲音。</span>';
+    $('exSummary').innerHTML = html;
+    if(res.blob){
+      resultURL = URL.createObjectURL(res.blob); resultName = res.name;
+      rv.src = resultURL; rv.hidden = false;
+      $('btnDownload').hidden = false;
+      download();
+      $('exSummary').innerHTML += '<br>已開始下載；沒看到的話按「下載」。';
+    }else{
+      rv.removeAttribute('src'); rv.hidden = true; $('btnDownload').hidden = true;
+    }
+  }
+  function showExportError(msg){
+    $('exTitle').textContent = '沒有成功';
+    $('exRunning').hidden = true; $('exDone').hidden = false;
+    $('resultVideo').hidden = true; $('btnDownload').hidden = true;
+    $('exSummary').innerHTML = '<span style="color:var(--danger)"></span>';
+    $('exSummary').firstChild.textContent = msg;
+  }
+  function hideExport(){
+    $('exportModal').hidden = true;
+    const rv = $('resultVideo'); rv.pause(); rv.removeAttribute('src'); rv.load();
+  }
+  function download(){
+    if(!resultURL) return;
+    const a = document.createElement('a'); a.href = resultURL; a.download = resultName;
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+  async function cancelExport(){
+    if(!exporting) return;
+    exporting.canceled = true;
+    $('btnCancel').disabled = true; $('exTitle').textContent = '取消中…';
+    if(exporting.conv){ try{ await exporting.conv.cancel(); }catch(e){ console.warn(e); } }
+  }
+
+  // ================= 事件 =================
+  $('btnOpen').onclick = $('btnOpen2').onclick = () => $('fileInput').click();
+  $('fileInput').onchange = e => { const f = e.target.files[0]; e.target.value = ''; loadFile(f); };
+  $('btnExport').onclick = onExportClick;
+  $('btnCancel').onclick = cancelExport;
+  $('btnCloseEx').onclick = hideExport;
+  $('btnDownload').onclick = download;
+  $('btnPlay').onclick = togglePlay;
+  $('btnFull').onclick = () => { if(!srcW) return; setRatio('free'); setCrop({ x:0, y:0, w:srcW, h:srcH }); };
+  $('btnSetIn').onclick = () => { if(vtrack) setRange(curTime(), outT, 'in'); };
+  $('btnSetOut').onclick = () => { if(vtrack) setRange(inT, curTime(), 'out'); };
+  document.querySelectorAll('#ratioChips .chip').forEach(c => c.onclick = () => { if(srcW) setRatio(c.dataset.r); else { ratio = c.dataset.r; setRatioChips(); } });
+  ['cx','cy','cw','ch'].forEach(id => $(id).addEventListener('change', function(){ if(srcW) onCropInput.call(this); }));
+  $('inTxt').addEventListener('change', () => { if(vtrack) onRangeText('in'); });
+  $('outTxt').addEventListener('change', () => { if(vtrack) onRangeText('out'); });
+  [['segSize','size'],['segQuality','quality'],['segAudio','audio']].forEach(([id, key]) => {
+    $(id).querySelectorAll('button').forEach(b => b.onclick = () => {
+      opt[key] = b.dataset.v;
+      $(id).querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+      renderInfo();
+    });
+  });
+
+  // 拖放
+  let dragDepth = 0;
+  const isFileDrag = e => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
+  window.addEventListener('dragenter', e => { if(!isFileDrag(e)) return; e.preventDefault(); dragDepth++; stage.classList.add('drag'); $('dropzone').classList.add('drag'); });
+  window.addEventListener('dragover', e => { if(isFileDrag(e)) e.preventDefault(); });
+  window.addEventListener('dragleave', () => { if(--dragDepth <= 0){ dragDepth = 0; stage.classList.remove('drag'); $('dropzone').classList.remove('drag'); } });
+  window.addEventListener('drop', e => {
+    if(!isFileDrag(e)) return;
+    e.preventDefault(); dragDepth = 0; stage.classList.remove('drag'); $('dropzone').classList.remove('drag');
+    const f = e.dataTransfer.files[0]; if(f) loadFile(f);
+  });
+
+  // 鍵盤
+  window.addEventListener('keydown', e => {
+    const tag = (e.target.tagName || '').toLowerCase();
+    if(tag === 'input' || tag === 'textarea' || tag === 'select'){
+      if(e.key === 'Enter') e.target.blur();
+      return;
+    }
+    if(!$('exportModal').hidden){
+      if(e.key === 'Escape' && !exporting) hideExport();
+      return;
+    }
+    const mod = e.ctrlKey || e.metaKey;
+    if(mod && e.key.toLowerCase() === 'o'){ e.preventDefault(); $('fileInput').click(); return; }
+    if(mod && e.key.toLowerCase() === 's'){ e.preventDefault(); onExportClick(); return; }
+    if(mod || e.altKey || !vtrack) return;
+    const k = e.key;
+    if(k === ' ' || k === 'k'){ e.preventDefault(); togglePlay(); }
+    else if(k === 'i' || k === 'I'){ setRange(curTime(), outT, 'in'); }
+    else if(k === 'o' || k === 'O'){ setRange(inT, curTime(), 'out'); }
+    else if(k === 'ArrowLeft'){ e.preventDefault(); step(e.shiftKey ? -1 : -1 / 30); }
+    else if(k === 'ArrowRight'){ e.preventDefault(); step(e.shiftKey ? 1 : 1 / 30); }
+    else if(k === 'Home'){ e.preventDefault(); seek(inT); }
+    else if(k === 'End'){ e.preventDefault(); seek(outT); }
+  });
+
+  window.addEventListener('beforeunload', e => { if(exporting){ e.preventDefault(); e.returnValue = ''; } });
+  let resizeT = 0;
+  window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(() => { layout(); if(vtrack) buildThumbs(loadJob); }, 120); });
+
+  // ================= 啟動 =================
+  $('verLabel').textContent = '版本 ' + PAGE_VERSION;
+  const prob = envProblem();
+  if(prob){ $('envWarn').textContent = prob; $('envWarn').hidden = false; }
+})();
+</script>
+</body>
+</html>

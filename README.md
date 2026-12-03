@@ -30,6 +30,8 @@
 | `certificate.html` | 自主學習成果完成證書 |
 | `editor.html` | 復盤編輯器 |
 | `mosaic-tool.html` | 馬賽克工具 |
+| `snap-studio.html` | 截圖工作台：貼上／合併截圖 → 標註 → 馬賽克 → 裁剪 → 下載／複製 |
+| `video-crop.html` | 影片裁切台：影片裁畫面＋剪頭尾，匯出 MP4（全在瀏覽器裡做；引擎在 `video-lib/`） |
 
 ## 其他小玩意
 
@@ -46,3 +48,4 @@
 ## 授權
 
 [PolyForm Noncommercial License 1.0.0](LICENSE)：個人、學習、教學、研究等非商業用途可自由使用與修改；商業用途請先聯絡作者取得授權。
+例外：`video-lib/` 裡的 Mediabunny 是第三方程式，維持原本的 MPL-2.0 授權（見 `video-lib/README.md`）。
