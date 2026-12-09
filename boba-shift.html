@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>手搖飲打工｜中譯英組塊拼裝</title>
+<!--
+  boba-shift.html — 手搖飲打工：學測中譯英「照骨架排積木」小遊戲（2026-12，原型 Gemini Neon，畫面重做 Claude）
+  題目來自 exams/handouts/6_翻譯講義 教師版（第 1–8 回），由 handouts 的「手搖飲遊戲_產生題目.py」產生 JSON，貼進下面的 QUESTIONS。
+  - chunks 照正確順序，句首不大寫、句尾不加句點；出餐時才補大寫和句點再跟 en／also 比對（用文字比，不用編號）
+  - traps 是講義「常見錯誤」做成的地雷配料，各自帶 tip
+  - 杯子裡一塊積木＝一層；骨架提示開著時，層＝角色：紅茶 S、鮮奶 V、布丁 O、茶凍 M（老師指定的台灣手搖組合：先紅茶再鮮奶）
+  State ownership：selected（杯子裡的積木）只由 addTile／removeTile／clearCup 改；畫面一律由 render() 依 state 重畫。
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Noto+Sans+TC:wght@500;700;900&display=swap" rel="stylesheet">
+<style>
+:root{
+  --wall:#f3ebdf; --wall-line:rgba(160,120,80,.07);
+  --ink:#3b2a20; --muted:#8a7462; --soft:#b7a28e;
+  --paper:#fffdf7; --paper-line:#e9dcc8;
+  --sugar:#6e3f22; --sugar-dark:#4a2814; --caramel:#b86b2b;
+  --ok:#3f8a5a; --ok-bg:#eef6ef; --bad:#b4473a; --bad-bg:#fbefec; --warn-bg:#fbf3e4;
+  --S:#b5652e; --V:#f2e9da; --O:#f2cf6b; --M:#bcd89f;              /* 紅茶、鮮奶、布丁、茶凍（先紅茶再鮮奶） */
+  --S-line:#b5652e; --V-line:#cbb894; --O-line:#e0b23c; --M-line:#93bd6f;  /* 白色系看不到時用的線色 */
+  --tea:#d3ae86; --tea2:#c9a179; --murk:#3a2b26;
+  --tray:#e4e6e8; --tray-edge:#c9cdd1;
+  --en:'Fredoka','Noto Sans TC',system-ui,sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html{-webkit-text-size-adjust:100%}
+body{font-family:'Noto Sans TC',system-ui,sans-serif;color:var(--ink);min-height:100vh;
+  background:
+    linear-gradient(var(--wall-line) 1px,transparent 1px) 0 0/30px 30px,
+    linear-gradient(90deg,var(--wall-line) 1px,transparent 1px) 0 0/30px 30px,
+    radial-gradient(120% 60% at 50% 0%,#fbf6ee 0%,var(--wall) 70%);
+  background-color:var(--wall)}
+button{font-family:inherit;color:inherit}
+.shell{max-width:460px;margin:0 auto;padding:10px 14px 28px}
+
+/* 頂端：店名＋進度 */
+.bar{display:flex;align-items:center;gap:8px;height:40px}
+.brand{font:900 17px 'Noto Sans TC';letter-spacing:.04em;display:flex;align-items:center;gap:6px;white-space:nowrap;flex:none}
+.brand svg{width:20px;height:24px}
+.stat{margin-left:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font:600 13px var(--en);color:var(--muted);white-space:nowrap;text-align:right}
+.stat b{color:var(--ink);font-weight:600}
+.chipbtn{border:1.5px solid var(--paper-line);background:var(--paper);border-radius:99px;height:32px;padding:0 11px;font:700 12px 'Noto Sans TC';color:var(--muted);cursor:pointer;white-space:nowrap}
+.chipbtn.on{background:var(--sugar);border-color:var(--sugar);color:#fff}
+
+/* 點單紙條 */
+.ticketwrap{position:relative;margin:4px 6px 14px;min-height:104px}
+.ticket{position:relative;background:var(--paper);border-radius:4px 4px 0 0;padding:10px 14px 12px;box-shadow:0 2px 0 rgba(59,42,32,.05),0 8px 18px rgba(59,42,32,.08)}
+.ticket::after{content:"";position:absolute;left:0;right:0;bottom:-7px;height:7px;
+  background:radial-gradient(circle at 7px 0,var(--paper) 5.5px,transparent 6px) repeat-x;background-size:14px 7px}
+.ticket .tk{display:flex;justify-content:space-between;gap:8px;font:600 12px var(--en);color:var(--muted);letter-spacing:.04em}
+.ticket .tk span:last-child{font-family:'Noto Sans TC';font-weight:700}
+.ticket hr{border:0;border-top:1.5px dashed var(--paper-line);margin:7px 0 8px}
+.ticket .zh{font:900 19px/1.55 'Noto Sans TC';letter-spacing:.02em}
+.ticket .src{margin-top:6px;font-size:12px;color:var(--soft);font-weight:500}
+.ticket.print{animation:print .45s cubic-bezier(.2,.8,.3,1)}
+@keyframes print{from{transform:translateY(-26px);opacity:0}}
+
+/* 杯子 */
+.stage{position:relative;height:min(30vh,250px);min-height:188px;display:flex;justify-content:center;align-items:flex-end;padding-bottom:13px}
+.board{position:absolute;top:2px;left:50%;transform:translateX(-50%);width:min(92%,380px);height:58%;opacity:.9}
+.board svg{width:100%;height:100%;display:block}
+.counter{position:absolute;left:-14px;right:-14px;bottom:0;height:30px;
+  background:repeating-linear-gradient(90deg,rgba(120,80,45,.07) 0 2px,transparent 2px 23px),linear-gradient(180deg,#e3c7a2 0,#d8b78f 7px,#cfab82 100%);
+  border-top:2px solid #ecd6b8;box-shadow:0 -1px 0 #c79f73 inset}
+.cupwrap{position:relative;z-index:2;height:100%;transition:transform .38s cubic-bezier(.4,0,.2,1),opacity .38s}
+.cupwrap.leave{transform:translateX(130%) rotate(6deg);opacity:0}
+.cupwrap.enter{transform:translateX(-130%) rotate(-6deg);opacity:0;transition:none}
+#cup{height:100%;display:block;overflow:visible}
+#cupBody{transform-box:fill-box;transform-origin:50% 100%}
+#pearls,#bubbles{pointer-events:none}
+#cupBody.shake{animation:shake .45s}
+#cupBody.happy{animation:happy .6s}
+@keyframes shake{20%{transform:rotate(-4deg)}40%{transform:rotate(4deg)}60%{transform:rotate(-2.5deg)}80%{transform:rotate(2deg)}}
+@keyframes happy{25%{transform:translateY(-6px) rotate(-3deg)}55%{transform:translateY(-3px) rotate(3deg)}80%{transform:rotate(-1deg)}}
+.layer{cursor:pointer;transform-box:fill-box;transform-origin:50% 100%}
+.layer.pour{animation:pour .38s cubic-bezier(.3,.9,.4,1)}
+@keyframes pour{from{transform:scaleY(0)}}
+.layer.trap{animation:glow .9s ease-in-out infinite alternate}
+@keyframes glow{to{filter:brightness(1.35) drop-shadow(0 0 3px #e0563f)}}
+.layer.wrong{animation:blink .5s 3}
+@keyframes blink{50%{opacity:.35}}
+#layers.murky .layer:not(.trap){filter:saturate(.35) brightness(.82)}
+.bub{animation:rise 1.6s ease-in infinite;opacity:0}
+@keyframes rise{0%{transform:translateY(0);opacity:0}20%{opacity:.8}100%{transform:translateY(-120px);opacity:0}}
+#seal,#straw{opacity:0;transform-box:fill-box}
+#cup.sealed #seal{animation:seal .32s ease-out forwards}
+#cup.sealed #straw{animation:straw .42s .28s cubic-bezier(.3,1.4,.5,1) forwards}
+@keyframes seal{from{opacity:0;transform:translateY(-22px)}to{opacity:1;transform:none}}
+@keyframes straw{from{opacity:0;transform:translateY(-70px)}to{opacity:1;transform:none}}
+.count{position:absolute;z-index:3;right:4px;bottom:36px;font:600 12px var(--en);color:var(--muted);background:var(--paper);border:1.5px solid var(--paper-line);border-radius:99px;padding:2px 9px}
+
+/* 杯貼（拼好的句子） */
+.label{margin:10px 0 0;background:var(--paper);border:1.5px solid var(--paper-line);border-radius:14px;padding:10px 12px;min-height:58px;box-shadow:0 4px 12px rgba(59,42,32,.05)}
+.label .lb{font:700 11px 'Noto Sans TC';color:var(--soft);letter-spacing:.12em;margin-bottom:3px}
+.label .sent{font:500 17px/1.7 var(--en)}
+.label .seg{cursor:pointer;border-radius:4px;padding:0 1px;box-shadow:inset 0 -3px 0 var(--seg,transparent)}
+.label .seg.trap{background:var(--bad-bg);color:var(--bad);box-shadow:inset 0 -3px 0 var(--bad)}
+.label .seg.wrong{background:#fff1c9}
+.label .ph{font:500 14px/1.6 'Noto Sans TC';color:var(--soft)}
+
+/* 店長小紙條（回饋） */
+.note{margin:8px 0 12px;border-radius:12px;padding:10px 12px;font-size:14.5px;line-height:1.6;min-height:46px;background:transparent;color:var(--muted);border:1.5px dashed var(--paper-line)}
+.note b{color:var(--ink)}
+.note.ok{background:var(--ok-bg);border:1.5px solid #bcdcc4;color:#2b5e3d}
+.note.bad{background:var(--bad-bg);border:1.5px solid #ecc3bb;color:#8a3226}
+.note.warn{background:var(--warn-bg);border:1.5px solid #ecd6ad;color:#7a531f}
+.note .en{display:block;font:600 16px/1.5 var(--en);color:var(--ink);margin:3px 0}
+.note.pop{animation:pop .22s ease-out}
+@keyframes pop{from{transform:scale(.97);opacity:.4}}
+
+/* 按鈕 */
+.acts{display:grid;grid-template-columns:1fr 1.7fr;gap:10px;margin:10px 0 2px}
+.btn{min-height:50px;border-radius:14px;border:0;font:900 16px 'Noto Sans TC';cursor:pointer;letter-spacing:.04em}
+.btn.sec{background:var(--paper);border:1.5px solid var(--paper-line);color:var(--muted);box-shadow:0 3px 0 var(--paper-line)}
+.btn.pri{background:var(--sugar);color:#fff8ef;box-shadow:0 4px 0 var(--sugar-dark)}
+.btn.go{background:var(--ok);color:#fff;box-shadow:0 4px 0 #2b6342}
+.btn:active:not(:disabled){transform:translateY(2px);box-shadow:none}
+.btn:disabled{opacity:.45;cursor:default}
+
+/* 配料台 */
+.tray{position:sticky;bottom:8px;z-index:5;background:linear-gradient(180deg,#eef0f2,var(--tray));border:1.5px solid var(--tray-edge);border-radius:18px;padding:10px;box-shadow:inset 0 2px 6px rgba(0,0,0,.06),0 -6px 18px rgba(59,42,32,.10)}
+.tray .th{display:flex;justify-content:space-between;align-items:center;font:700 12px 'Noto Sans TC';color:#7d8389;margin:0 2px 8px;letter-spacing:.06em}
+.tray .th .warnline{color:var(--caramel)}
+.slots{display:flex;flex-wrap:wrap;gap:8px}
+.tile{min-height:46px;display:inline-flex;align-items:center;gap:8px;padding:6px 13px;border-radius:12px;border:1.5px solid #d9dcdf;background:#fff;font:500 16.5px/1.3 var(--en);text-align:left;cursor:pointer;box-shadow:0 3px 0 #cfd3d7;transition:transform .1s}
+.tile:active{transform:translateY(2px);box-shadow:0 1px 0 #cfd3d7}
+.tile .dot{width:12px;height:12px;border-radius:50%;flex:none;background:var(--c);box-shadow:inset 0 -2px 0 rgba(0,0,0,.12),0 0 0 1.5px var(--cl)}
+.tile.used{display:none}
+.tray.done .th,.tray.done .slots{display:none}
+.tray.done .acts{margin-top:0}
+.tile:disabled{cursor:default}
+body.noskel .tile .dot{display:none}
+.legend{display:flex;flex-wrap:wrap;justify-content:center;gap:2px 12px;margin-top:7px;font-size:12px;color:var(--muted)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;vertical-align:-1px;box-shadow:0 0 0 1.5px var(--cl)}
+body.noskel .legend{display:none}
+
+footer{text-align:center;font-size:11.5px;color:var(--soft);margin-top:18px}
+
+/* 開店／打烊 覆蓋卡 */
+.overlay{position:fixed;inset:0;background:rgba(243,235,223,.82);backdrop-filter:blur(5px);display:flex;align-items:center;justify-content:center;padding:18px;z-index:20}
+.overlay[hidden]{display:none}
+.panel{width:100%;max-width:400px;max-height:92vh;overflow:auto;background:var(--paper);border-radius:20px;padding:22px 20px;box-shadow:0 20px 50px rgba(59,42,32,.18)}
+.panel h2{font:900 24px 'Noto Sans TC';letter-spacing:.04em}
+.panel .sub{color:var(--muted);font-size:14px;margin-top:2px}
+.panel ol{margin:14px 0 4px 20px;font-size:14.5px;line-height:1.75}
+.panel .row{display:flex;align-items:center;justify-content:space-between;margin:14px 0 4px;font-size:14px;font-weight:700}
+.panel .col{display:grid;gap:10px;margin-top:16px}
+.panel .hero{display:flex;justify-content:center;margin-bottom:6px}
+.receipt .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:16px 0}
+.receipt .stats div{background:var(--wall);border-radius:12px;padding:10px 4px;text-align:center}
+.receipt .stats b{display:block;font:600 22px var(--en);color:var(--sugar)}
+.receipt .stats span{font-size:12px;color:var(--muted)}
+.miss{border-left:4px solid var(--bad);background:#fffaf5;border-radius:8px;padding:9px 11px;margin:8px 0;font-size:13.5px;line-height:1.6}
+.miss .en{font:600 15px var(--en);color:var(--ok)}
+.miss .tr{color:var(--bad)}
+.switch{position:relative;width:46px;height:26px;flex:none}
+.switch input{opacity:0;width:0;height:0}
+.switch span{position:absolute;inset:0;background:#d8cbbb;border-radius:99px;transition:.2s;cursor:pointer}
+.switch span::before{content:"";position:absolute;width:20px;height:20px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.switch input:checked+span{background:var(--sugar)}
+.switch input:checked+span::before{transform:translateX(20px)}
+
+/* 慶祝的珍珠 */
+.fx{position:fixed;inset:0;pointer-events:none;z-index:30;overflow:hidden}
+.pearl{position:absolute;width:14px;height:14px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#8a6450,#2d1810 70%);animation:fly .9s cubic-bezier(.2,.8,.3,1) forwards}
+@keyframes fly{to{transform:translate(var(--dx),var(--dy));opacity:0}}
+@media (prefers-reduced-motion:reduce){*{animation-duration:.01s!important;transition-duration:.01s!important}}
+</style>
+</head>
+<body>
+<div class="fx" id="fx"></div>
+<div class="shell">
+  <div class="bar">
+    <div class="brand"><svg viewBox="0 0 20 24" aria-hidden="true"><path d="M3 5h14l-1.6 17H4.6z" fill="#d6b38c" stroke="#6e3f22" stroke-width="1.4" stroke-linejoin="round"/><rect x="11" y="0" width="3" height="10" rx="1.2" fill="#e8a09a" transform="rotate(14 12 5)"/><circle cx="7.5" cy="19" r="1.4" fill="#3b2418"/><circle cx="11" cy="19.6" r="1.4" fill="#3b2418"/><circle cx="13.6" cy="18.4" r="1.4" fill="#3b2418"/></svg>手搖飲打工</div>
+    <div class="stat" id="stat"></div>
+    <button class="chipbtn on" id="skelBtn" title="骨架提示：積木和杯子的顏色＝角色">骨架</button>
+    <button class="chipbtn" id="menuBtn">選單</button>
+  </div>
+
+  <div class="ticketwrap" id="ticketWrap"></div>
+
+  <div class="stage">
+    <div class="board" aria-hidden="true"><svg viewBox="0 0 360 130" preserveAspectRatio="xMidYMin meet">
+      <rect x="4" y="4" width="352" height="118" rx="10" fill="#efe6d8" stroke="#dccbb1" stroke-width="4"/>
+      <rect x="14" y="14" width="332" height="98" rx="5" fill="#e7dccb"/>
+      <text x="26" y="36" font-family="Fredoka" font-size="13" font-weight="600" fill="#b49b7d" letter-spacing="3">MENU</text>
+      <g font-family="Noto Sans TC" font-size="11" fill="#bba488">
+        <text x="26" y="60">鮮奶茶</text><text x="26" y="80">紅茶拿鐵</text><text x="26" y="100">布丁奶茶</text>
+        <text x="232" y="60">茶凍奶綠</text><text x="232" y="80">四季春</text><text x="232" y="100">珍珠鮮奶</text>
+      </g>
+      <g font-family="Fredoka" font-size="11" fill="#c7b296"><text x="118" y="60">55</text><text x="118" y="80">60</text><text x="118" y="100">65</text><text x="320" y="60">60</text><text x="320" y="80">35</text><text x="320" y="100">65</text></g>
+    </svg></div>
+    <div class="counter"></div>
+    <div class="cupwrap" id="cupWrap">
+      <svg id="cup" viewBox="0 0 220 290" role="img" aria-label="搖搖杯">
+        <defs>
+          <clipPath id="cupClip"><path d="M31,36 L49.5,251 Q51,262 63,262 L157,262 Q169,262 170.5,251 L189,36 Z"/></clipPath>
+          <linearGradient id="plastic" x1="0" x2="1">
+            <stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".18" stop-color="#fff" stop-opacity=".08"/>
+            <stop offset=".78" stop-color="#fff" stop-opacity=".05"/><stop offset="1" stop-color="#fff" stop-opacity=".4"/>
+          </linearGradient>
+          <radialGradient id="pearl" cx=".35" cy=".3" r=".75"><stop offset="0" stop-color="#7d5641"/><stop offset=".55" stop-color="#3a2116"/><stop offset="1" stop-color="#1f110b"/></radialGradient>
+        </defs>
+        <ellipse cx="110" cy="276" rx="74" ry="8" fill="rgba(59,42,32,.10)"/>
+        <g id="cupBody">
+          <g clip-path="url(#cupClip)">
+            <rect x="0" y="0" width="220" height="290" fill="#fffaf2" opacity=".55"/>
+            <g id="layers"></g>
+            <g id="pearls"></g>
+            <g id="bubbles"></g>
+          </g>
+          <path d="M28,34 L47,252 Q49,265 63,265 L157,265 Q171,265 173,252 L192,34" fill="url(#plastic)" stroke="#c4b29c" stroke-width="2.6" stroke-linejoin="round"/>
+          <path d="M40,52 L55,236" stroke="#fff" stroke-width="5" stroke-linecap="round" opacity=".55"/>
+          <path d="M48,58 L52,110" stroke="#fff" stroke-width="2.5" stroke-linecap="round" opacity=".7"/>
+          <ellipse cx="110" cy="34" rx="82" ry="7.5" fill="rgba(255,255,255,.35)" stroke="#c4b29c" stroke-width="2.6"/>
+          <g id="seal">
+            <ellipse cx="110" cy="34" rx="82" ry="7.5" fill="#f6e7cf" stroke="#c99f6e" stroke-width="2"/>
+            <text x="110" y="37.5" text-anchor="middle" font-family="Fredoka" font-size="8.5" font-weight="600" fill="#a56a35" letter-spacing="2">BOBA SHIFT</text>
+          </g>
+          <g id="straw"><rect x="118" y="-46" width="15" height="150" rx="6" fill="#e8a09a" transform="rotate(10 125 30)"/><rect x="121" y="-46" width="3.5" height="150" rx="1.7" fill="#fff" opacity=".45" transform="rotate(10 125 30)"/></g>
+        </g>
+      </svg>
+    </div>
+    <div class="count" id="count"></div>
+  </div>
+
+  <div class="label" id="label"></div>
+  <div class="legend"><span><i style="background:var(--S);--cl:var(--S-line)"></i>紅茶＝主詞 S</span><span><i style="background:var(--V);--cl:var(--V-line)"></i>鮮奶＝動詞 V</span><span><i style="background:var(--O);--cl:var(--O-line)"></i>布丁＝受詞／補語 O</span><span><i style="background:var(--M);--cl:var(--M-line)"></i>茶凍＝修飾／連接 M</span></div>
+  <div class="note" id="note" aria-live="polite"></div>
+
+  <div class="tray" id="tray">
+    <div class="th"><span>配料台・點一下加進杯子</span><span class="warnline" id="trayHint">小心地雷配料</span></div>
+    <div class="slots" id="slots"></div>
+    <div class="acts">
+      <button class="btn sec" id="clearBtn">倒掉重來</button>
+      <button class="btn pri" id="serveBtn">封膜出餐</button>
+    </div>
+  </div>
+  <footer>手搖飲打工 v1（2026-12-09）｜題目：翻譯講義第 1–8 回</footer>
+</div>
+
+<!-- 開店 -->
+<div class="overlay" id="startPanel">
+  <div class="panel">
+    <div class="hero"><svg width="86" height="104" viewBox="0 0 20 24" aria-hidden="true"><path d="M3 5h14l-1.6 17H4.6z" fill="#d6b38c" stroke="#6e3f22" stroke-width=".9" stroke-linejoin="round"/><path d="M3.6 8.5h12.8l-.3 3H3.9z" fill="#bcd89f"/><path d="M3.9 11.5h12.2l-.3 3.3H4.2z" fill="#f2cf6b"/><path d="M4.2 14.8h11.6l-.3 3H4.5z" fill="#b5652e"/><rect x="11" y="0" width="2.6" height="10" rx="1" fill="#e8a09a" transform="rotate(14 12 5)"/><circle cx="7.3" cy="20" r="1.1" fill="#3b2418"/><circle cx="10.2" cy="20.5" r="1.1" fill="#3b2418"/><circle cx="12.9" cy="19.6" r="1.1" fill="#3b2418"/></svg></div>
+    <h2>手搖飲打工</h2>
+    <div class="sub">客人用中文點單，你用英文積木做出這杯。</div>
+    <ol>
+      <li>先在積木裡找出<b>主詞 S</b> 和<b>動詞 V</b>（骨架）。</li>
+      <li>再照英文的順序，一塊一塊放進杯子。</li>
+      <li>配料台混了<b>地雷配料</b>（講義上的常見錯誤），放進去會變暗黑料理。</li>
+    </ol>
+    <div class="row"><span>骨架提示（紅茶 S・鮮奶 V・布丁 O・茶凍 M）</span><label class="switch"><input type="checkbox" id="skelToggle" checked><span></span></label></div>
+    <div class="row" style="margin-top:8px"><span>音效</span><label class="switch"><input type="checkbox" id="soundToggle" checked><span></span></label></div>
+    <div class="col">
+      <button class="btn pri" id="startSeq">照講義順序開店（第 1→8 回）</button>
+      <button class="btn sec" id="startRand">隨機出單</button>
+      <button class="btn sec" id="resumeBtn" hidden>繼續這一輪</button>
+    </div>
+  </div>
+</div>
+
+<!-- 打烊 -->
+<div class="overlay" id="endPanel" hidden>
+  <div class="panel receipt" id="receipt"></div>
+</div>
+
+<script>
+'use strict';
+/* ===== 題目（由 exams/handouts/6_翻譯講義/手搖飲遊戲_產生題目.py 產生，要改請改講義再重產） ===== */
+const QUESTIONS = [
+  {"id": "t01", "source": "翻譯練習第1回 第1題", "zh": "這座橋在 1998 年完工。", "en": "The bridge was completed in 1998.", "tip": "中文沒有「被」，英文也可能要用被動：橋不會自己完工。", "chunks": [{"text": "the bridge", "role": "S"}, {"text": "was completed", "role": "V"}, {"text": "in 1998", "role": "M"}], "traps": [{"text": "completed", "role": "V", "tip": "橋不會自己完工，要用被動 was completed。"}], "also": []},
+  {"id": "t02", "source": "翻譯練習第1回 第8題（100 學測）", "zh": "每年它們都吸引了成千上萬來自不同國家的觀光客。（它們＝臺灣的夜市）", "en": "Every year, they attract tens of thousands of tourists from different countries.", "tip": "每年都會發生的事，用現在式。", "chunks": [{"text": "every year,", "role": "M"}, {"text": "they", "role": "S"}, {"text": "attract", "role": "V"}, {"text": "tens of thousands of tourists", "role": "O"}, {"text": "from different countries", "role": "M"}], "traps": [{"text": "attracted", "role": "V", "tip": "每年都會發生的事用現在式 attract，不用過去式。"}], "also": []},
+  {"id": "t03", "source": "翻譯練習第2回 第5題", "zh": "站在門口的那個男生是我弟弟。", "en": "The boy standing at the door is my brother.", "tip": "修飾語是一串，就放到名詞後面。", "chunks": [{"text": "the boy", "role": "S"}, {"text": "standing at the door", "role": "M"}, {"text": "is", "role": "V"}, {"text": "my brother", "role": "O"}], "traps": [], "also": []},
+  {"id": "t04", "source": "翻譯練習第3回 第1題", "zh": "我每天早起是為了搭校車。", "en": "I get up early every day to catch the school bus.", "tip": "「為了…」用 to，不用 and。", "chunks": [{"text": "I", "role": "S"}, {"text": "get up early", "role": "V"}, {"text": "every day", "role": "M"}, {"text": "to catch the school bus", "role": "M"}], "traps": [{"text": "and catch the school bus", "role": "M", "tip": "用 and 會變成兩個動作；「為了」要用 to catch。"}], "also": ["I get up early to catch the school bus every day."]},
+  {"id": "t05", "source": "翻譯練習第3回 第7題（102 學測）", "zh": "政府正推出新的政策，以滿足人們的住房需求。", "en": "The government is introducing new policies to meet people's housing needs.", "tip": "「以…」就是「為了…」，用 to＋原形動詞。", "chunks": [{"text": "the government", "role": "S"}, {"text": "is introducing", "role": "V"}, {"text": "new policies", "role": "O"}, {"text": "to meet people's housing needs", "role": "M"}], "traps": [{"text": "for meet people's housing needs", "role": "M", "tip": "for 後面不能接原形動詞，「以滿足」要用 to meet。"}], "also": []},
+  {"id": "t06", "source": "翻譯練習第4回 第1題", "zh": "藉由每天閱讀，我們可以增加自己的字彙量。", "en": "By reading every day, we can build up our vocabulary.", "tip": "By 後面接 Ving，逗號後面要有真正的主詞。", "chunks": [{"text": "by reading every day,", "role": "M"}, {"text": "we", "role": "S"}, {"text": "can build up", "role": "V"}, {"text": "our vocabulary", "role": "O"}], "traps": [{"text": "by read every day,", "role": "M", "tip": "By 後面要接 Ving：by reading。"}], "also": []},
+  {"id": "t07", "source": "翻譯練習第4回 第3題", "zh": "對許多學生而言，時間管理是一大挑戰。", "en": "For many students, time management is a great challenge.", "tip": "For 片語不是主詞，真正的主詞在逗號後面。", "chunks": [{"text": "for many students,", "role": "M"}, {"text": "time management", "role": "S"}, {"text": "is", "role": "V"}, {"text": "a great challenge", "role": "O"}], "traps": [{"text": "they think", "role": "S", "tip": "逗號後面的主詞已經是 time management，不用再多一個 they think。"}], "also": []},
+  {"id": "t08", "source": "翻譯練習第4回 第4題", "zh": "由於這場颱風，所有的航班都被取消了。", "en": "Because of the typhoon, all the flights were canceled.", "tip": "Because of 接名詞；航班「被」取消。", "chunks": [{"text": "because of the typhoon,", "role": "M"}, {"text": "all the flights", "role": "S"}, {"text": "were canceled", "role": "V"}], "traps": [{"text": "because the typhoon,", "role": "M", "tip": "Because 後面接名詞要加 of：because of the typhoon。"}], "also": []},
+  {"id": "t09", "source": "翻譯練習第5回 第5題", "zh": "雖然他很努力，但是他還是沒有通過考試。", "en": "Although he worked very hard, he still didn't pass the exam.", "tip": "有 although 就沒有 but，兩個只能留一個。", "chunks": [{"text": "although", "role": "M"}, {"text": "he", "role": "S"}, {"text": "worked very hard,", "role": "V"}, {"text": "he", "role": "S"}, {"text": "still didn't pass", "role": "V"}, {"text": "the exam", "role": "O"}], "traps": [{"text": "but", "role": "M", "tip": "although 和 but 不能同時出現，留一個就好。"}], "also": []},
+  {"id": "t10", "source": "翻譯練習第5回 第6題", "zh": "因為昨晚熬夜，所以我今天上課一直打瞌睡。", "en": "Because I stayed up late last night, I kept dozing off in class today.", "tip": "有 because 就沒有 so。", "chunks": [{"text": "because", "role": "M"}, {"text": "I", "role": "S"}, {"text": "stayed up late last night,", "role": "V"}, {"text": "I", "role": "S"}, {"text": "kept dozing off", "role": "V"}, {"text": "in class today", "role": "M"}], "traps": [{"text": "so", "role": "M", "tip": "because 和 so 不能同時出現，留一個就好。"}], "also": []},
+  {"id": "t11", "source": "翻譯練習第6回 第2題", "zh": "每天運動對我們的健康有益。", "en": "Exercising every day is good for our health.", "tip": "Ving 當主詞算單數。", "chunks": [{"text": "exercising every day", "role": "S"}, {"text": "is", "role": "V"}, {"text": "good for our health", "role": "O"}], "traps": [{"text": "are", "role": "V", "tip": "Ving 當主詞算單數，動詞用 is。"}], "also": []},
+  {"id": "t12", "source": "翻譯練習第6回 第7題（112 學測）", "zh": "歷史一再證明，戰爭會造成極為可怕的災難。", "en": "History has repeatedly proved that war causes extremely terrible disasters.", "tip": "到現在仍然成立的事，用現在完成式。", "chunks": [{"text": "history", "role": "S"}, {"text": "has repeatedly proved", "role": "V"}, {"text": "that war causes extremely terrible disasters", "role": "O"}], "traps": [{"text": "repeatedly proved", "role": "V", "tip": "「一再證明」到現在仍成立，用現在完成式 has repeatedly proved。"}], "also": []},
+  {"id": "t13", "source": "翻譯練習第7回 第3題", "zh": "越來越多年輕人選擇租房子而不是買房子。", "en": "More and more young people choose to rent rather than buy a house.", "tip": "more and more＋複數名詞，動詞也配複數。", "chunks": [{"text": "more and more young people", "role": "S"}, {"text": "choose", "role": "V"}, {"text": "to rent", "role": "O"}, {"text": "rather than buy a house", "role": "M"}], "traps": [{"text": "chooses", "role": "V", "tip": "young people 是複數，動詞用 choose，不加 s。"}], "also": []},
+  {"id": "t14", "source": "翻譯練習第8回 第5題", "zh": "這場大雨持續了三天，造成嚴重的淹水。", "en": "The heavy rain lasted for three days, causing serious flooding.", "tip": "前面的事造成後面的結果：逗號＋Ving。", "chunks": [{"text": "the heavy rain", "role": "S"}, {"text": "lasted", "role": "V"}, {"text": "for three days,", "role": "M"}, {"text": "causing serious flooding", "role": "M"}], "traps": [{"text": "caused serious flooding", "role": "M", "tip": "逗號不能黏兩個動詞，表結果要用 causing。"}], "also": []},
+  {"id": "t15", "source": "翻譯練習第8回 第7題（111 學測）", "zh": "飼養寵物並非一項短暫的人生體驗，而是一個對動物的終生承諾。", "en": "Keeping a pet is not a short-term life experience but a lifelong commitment to an animal.", "tip": "not A but B：A、B 都是名詞片語；主詞用 Ving。", "chunks": [{"text": "keeping a pet", "role": "S"}, {"text": "is", "role": "V"}, {"text": "not a short-term life experience", "role": "O"}, {"text": "but a lifelong commitment", "role": "O"}, {"text": "to an animal", "role": "M"}], "traps": [{"text": "keep a pet", "role": "S", "tip": "主詞不能用原形動詞，要用 Ving：keeping a pet。"}], "also": []}
+];
+const DRINKS = ['珍珠奶茶　半糖少冰','四季春青茶　無糖去冰','黑糖波霸鮮奶　微糖少冰','翡翠檸檬　微糖微冰','烏龍拿鐵　一分糖去冰','布丁奶茶　半糖微冰','蜜桃果茶　微糖少冰','多多綠茶　微糖去冰','芋泥波波鮮奶　微糖少冰','仙草凍奶茶　半糖去冰','鳳梨青茶　無糖微冰','紅茶拿鐵加珍珠　微糖去冰'];
+const ROLE_NAME = {S:'主詞', V:'動詞', O:'受詞／補語', M:'修飾／連接'};
+
+/* ===== 狀態 ===== */
+let deck = [], idx = 0, pool = [], selected = [];   // selected：杯子裡的積木 uid，照放入順序
+let solved = false, solvedAt = 0, hadMistake = false, look = {};   // look：畫面標記（trap／wrong），只活一次 render
+let score = 0, combo = 0, maxCombo = 0, firstTry = 0, misses = new Map(), ticketNo = 0;
+const PREF = 'boba_prefs_v1';
+const pref = (() => { try{ return JSON.parse(localStorage.getItem(PREF)) || {}; }catch(e){ return {}; } })();
+let skel = pref.skel !== false, muted = !!pref.muted, mode = 'seq';
+const savePref = () => { try{ localStorage.setItem(PREF, JSON.stringify({skel, muted})); }catch(e){} };
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const shuffle = a => { a = a.slice(); for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];} return a; };
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+const sentence = tiles => tiles.length ? cap(tiles.map(t => t.text).join(' ')) + '.' : '';
+const tileOf = uid => pool.find(t => t.uid === uid);
+const q = () => deck[idx];
+
+/* ===== 聲音（很小聲） ===== */
+let ac = null;
+function tone(kind){
+  if(muted) return;
+  try{
+    ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+    if(ac.state === 'suspended') ac.resume();
+    const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain(); o.connect(g); g.connect(ac.destination);
+    const set = {tap:['sine',[[520,0],[700,.06]],.05,.08], ok:['triangle',[[523,0],[659,.08],[784,.16]],.08,.36], bad:['sawtooth',[[200,0],[140,.18]],.045,.22]}[kind];
+    o.type = set[0]; set[1].forEach(([f,d]) => o.frequency.setValueAtTime(f, t+d));
+    g.gain.setValueAtTime(set[2], t); g.gain.exponentialRampToValueAtTime(.001, t+set[3]); o.start(t); o.stop(t+set[3]);
+  }catch(e){}
+}
+
+/* ===== 杯子 ===== */
+const CUP_BOTTOM = 262, CUP_TOP = 50, SLOTS = 7;            // 杯子固定分 7 層高，不會「剛好滿」洩漏答案有幾塊
+const LH = (CUP_BOTTOM - CUP_TOP) / SLOTS;
+const shade = (hex, k) => { const n = parseInt(hex.slice(1),16); const f = c => Math.max(0,Math.min(255,Math.round(c*k))); return '#'+[n>>16,(n>>8)&255,n&255].map(f).map(v=>v.toString(16).padStart(2,'0')).join(''); };
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+function layerColor(t, i){
+  if(look.trap && look.trap.includes(t.uid)) return css('--murk');
+  if(!skel) return i % 2 ? css('--tea2') : css('--tea');
+  return css('--' + t.role);
+}
+function texture(role, y){
+  if(role === 'O') return `<rect x="0" y="${y}" width="220" height="5" fill="#c98a3a" opacity=".75"/>`;            // 布丁：焦糖
+  if(role === 'M') return [36,62,88,114,140,166].map((x,k) => `<rect x="${x + (k%2)*6}" y="${y + 5 + (k%2)*7}" width="15" height="13" rx="3" fill="#fff" opacity=".28" stroke="#7fa85c" stroke-opacity=".35"/>`).join('');  // 茶凍：一塊一塊
+  if(role === 'V') return `<rect x="0" y="${y+3}" width="220" height="3" fill="#fff" opacity=".7"/>`;               // 鮮奶：奶泡光
+  return `<rect x="0" y="${y+LH*.55}" width="220" height="${LH*.45}" fill="#000" opacity=".07"/>`;                // 紅茶（S）：下深上淺
+}
+function drawPearls(){
+  const P = [[70,250],[86,253],[102,251],[118,253],[134,251],[150,252],[78,240],[95,242],[112,240],[129,242],[145,240],[104,229]];
+  $('pearls').innerHTML = P.map(([x,y]) => `<circle cx="${x}" cy="${y}" r="7.6" fill="url(#pearl)"/><circle cx="${x-2.4}" cy="${y-2.6}" r="1.8" fill="#fff" opacity=".35"/>`).join('');
+}
+function renderCup(pourUid){
+  const tiles = selected.map(tileOf);
+  $('layers').innerHTML = tiles.map((t, i) => {
+    const y = CUP_BOTTOM - (i+1)*LH, c = layerColor(t, i);
+    const cls = ['layer', t.uid===pourUid?'pour':'', look.trap&&look.trap.includes(t.uid)?'trap':'', look.wrong===i?'wrong':''].join(' ');
+    const isTrap = look.trap && look.trap.includes(t.uid);
+    return `<g class="${cls}" data-uid="${t.uid}"><rect x="0" y="${y}" width="220" height="${LH+0.6}" fill="${c}" ${isTrap?'stroke="#e0563f" stroke-width="3.5"':''}/>
+      ${skel && !isTrap ? texture(t.role, y) : ''}
+      ${i===tiles.length-1?`<ellipse cx="110" cy="${y}" rx="90" ry="4.5" fill="${shade(c,1.08)}"/>`:`<rect x="0" y="${y}" width="220" height="1.2" fill="#000" opacity=".06"/>`}</g>`;
+  }).join('');
+  $('layers').classList.toggle('murky', !!(look.trap && look.trap.length));
+  $('bubbles').innerHTML = look.trap && look.trap.length ? [70,96,120,142,84,132].map((x,i)=>`<circle class="bub" cx="${x}" cy="${CUP_BOTTOM-10}" r="${2.5+i%3}" fill="#6b5148" style="animation-delay:${i*.25}s"/>`).join('') : '';
+  $('layers').querySelectorAll('.layer').forEach(g => g.onclick = () => removeTile(g.dataset.uid));
+  $('count').textContent = `已加 ${tiles.length} 塊`;
+}
+
+/* ===== 杯貼、配料台、紙條 ===== */
+function renderLabel(){
+  const tiles = selected.map(tileOf);
+  if(!tiles.length){ $('label').innerHTML = `<div class="lb">杯貼</div><div class="ph">先在積木裡找出 S 和 V，再照英文的順序放進杯子。</div>`; return; }
+  $('label').innerHTML = `<div class="lb">杯貼・點字可以退回</div><div class="sent">${tiles.map((t,i) => {
+    const txt = i===0 ? cap(t.text) : t.text;
+    const cls = look.trap && look.trap.includes(t.uid) ? 'trap' : (look.wrong===i ? 'wrong' : '');
+    return `<span class="seg ${cls}" data-uid="${t.uid}" style="--seg:${skel?`var(--${t.role}-line)`:'transparent'}">${esc(txt)}</span>`;
+  }).join(' ')}${/,$/.test(tiles[tiles.length-1].text) ? '' : '.'}</div>`;
+  $('label').querySelectorAll('.seg').forEach(s => s.onclick = () => removeTile(s.dataset.uid));
+}
+function renderTray(){
+  $('slots').innerHTML = pool.map(t => `<button class="tile ${selected.includes(t.uid)?'used':''}" data-uid="${t.uid}" style="--c:var(--${t.role});--cl:var(--${t.role}-line)" ${solved?'disabled':''} aria-label="${esc(t.text)}${skel?'（'+ROLE_NAME[t.role]+'）':''}"><span class="dot"></span>${esc(t.text)}</button>`).join('');
+  $('slots').querySelectorAll('.tile').forEach(b => b.onclick = () => addTile(b.dataset.uid));
+}
+function note(kind, html){
+  const n = $('note'); n.className = 'note ' + (kind||''); n.innerHTML = html;
+  if(kind){ n.classList.remove('pop'); void n.offsetWidth; n.classList.add('pop');
+    n.style.scrollMarginBottom = ($('tray').offsetHeight + 20) + 'px';   // 配料台黏在底部：捲到紙條露出在它上面
+    n.scrollIntoView({block:'nearest', behavior:'smooth'}); }
+}
+const idleNote = () => note('', '配料台裡可能混了地雷配料。放好之後按「封膜出餐」。');   // 每題都這樣寫：不能讓學生看出哪題沒地雷
+function renderStat(){
+  $('stat').innerHTML = `<b>${Math.min(idx+1, deck.length)}</b>/${deck.length}　<b>${score}</b> 分${combo>=2?`　<b>×${combo}</b>`:''}`;
+}
+function render(pourUid){ renderCup(pourUid); renderLabel(); renderTray(); renderStat(); $('tray').classList.toggle('done', solved);
+  $('clearBtn').disabled = solved; const sb = $('serveBtn');
+  sb.textContent = solved ? (idx === deck.length-1 ? '打烊結算 →' : '下一杯 →') : '封膜出餐';
+  sb.className = 'btn ' + (solved ? 'go' : 'pri');
+}
+
+/* ===== 操作 ===== */
+function addTile(uid){
+  if(solved || selected.includes(uid)) return;
+  selected.push(uid); look = {}; tone('tap'); render(uid); idleNote();
+}
+function removeTile(uid){
+  if(solved) return;
+  selected = selected.filter(u => u !== uid); look = {}; tone('tap'); render(); idleNote();
+}
+function clearCup(){ if(solved || !selected.length) return; selected = []; look = {}; tone('tap'); render(); idleNote(); }
+function anim(el, cls){ el.classList.remove(cls); void el.getBoundingClientRect(); el.classList.add(cls); }
+function miss(trapTexts){
+  hadMistake = true; combo = 0;
+  const m = misses.get(q().id) || {q:q(), traps:new Set()}; trapTexts.forEach(t => m.traps.add(t)); misses.set(q().id, m);
+}
+// 從頭算起，有幾塊跟正確答案（含 also）一致
+function rightPrefix(tiles){
+  const cands = [q().en, ...(q().also||[])].map(s => s.toLowerCase().replace(/\.$/, ''));
+  let best = 0;
+  for(let k = 1; k <= tiles.length; k++){
+    const pre = tiles.slice(0, k).map(t => t.text).join(' ').toLowerCase();
+    if(cands.some(c => c === pre || c.startsWith(pre + ' '))) best = k; else break;
+  }
+  return best;
+}
+function serve(){
+  if(solved){ if(Date.now() - solvedAt < 700) return; return next(); }   // 出餐鈕會變成「下一杯」：防連點直接跳過答對畫面
+  const tiles = selected.map(tileOf), Q = q();
+  if(!tiles.length){ note('warn', '杯子還是空的。先從配料台點積木放進來。'); anim($('cupBody'), 'shake'); tone('bad'); return; }
+  const traps = tiles.filter(t => t.trap);
+  if(traps.length){
+    miss(traps.map(t => t.text)); look = {trap: traps.map(t => t.uid)};
+    render(); anim($('cupBody'), 'shake'); tone('bad');
+    note('bad', `<b>暗黑料理！</b>${traps.map(t => `「${esc(t.text)}」：${esc(t.tip)}`).join('<br>')}<br>點杯子裡發紅的那層（或杯貼上的紅字），把它撈出來。`);
+    return;
+  }
+  const s = sentence(tiles);
+  if([Q.en, ...(Q.also||[])].includes(s)){
+    solved = true; solvedAt = Date.now(); combo++; maxCombo = Math.max(maxCombo, combo); if(!hadMistake) firstTry++;
+    score += 100 + (combo-1)*20; look = {};
+    render(); $('cup').classList.add('sealed'); anim($('cupBody'), 'happy'); tone('ok'); burst();
+    note('ok', `<b>出餐！</b><span class="en">${esc(s)}</span>重點：${esc(Q.tip)}`);
+    return;
+  }
+  if(tiles.length < Q.chunks.length){   // 還沒放齊：只提醒，不算錯
+    note('warn', '配料還沒加齊。看看中文點單裡，還有哪個部分沒做進杯子。'); anim($('cupBody'), 'shake'); return;
+  }
+  const k = rightPrefix(tiles);
+  miss([]); look = {wrong: k}; render(); anim($('cupBody'), 'shake'); tone('bad');
+  note('warn', k ? `前 ${k} 塊對了，<b>從第 ${k+1} 塊開始不對</b>（杯貼上黃色那塊）。先確認 S 和 V 的位置，再排修飾語。`
+                 : `<b>第 1 塊就不對。</b>想想英文這句話要從哪裡開始：主詞？還是 Although／By／For 這種開頭？`);
+}
+function burst(){
+  const r = $('cupWrap').getBoundingClientRect(), x = r.left + r.width/2, y = r.top + r.height*.35;
+  for(let i = 0; i < 14; i++){
+    const p = document.createElement('span'); p.className = 'pearl';
+    const a = Math.PI*2*i/14 + Math.random()*.4, d = 70 + Math.random()*90;
+    p.style.left = x+'px'; p.style.top = y+'px';
+    p.style.setProperty('--dx', Math.cos(a)*d+'px'); p.style.setProperty('--dy', Math.sin(a)*d-50+'px');
+    $('fx').appendChild(p); setTimeout(() => p.remove(), 950);
+  }
+}
+
+/* ===== 流程 ===== */
+function load(slideIn){
+  const Q = q(); selected = []; solved = false; hadMistake = false; look = {};
+  pool = shuffle([...Q.chunks.map((c,i) => ({uid:'c'+i, ...c, trap:false})), ...Q.traps.map((t,i) => ({uid:'t'+i, ...t, trap:true}))]);
+  ticketNo++;
+  $('ticketWrap').innerHTML = `<div class="ticket print"><div class="tk"><span>No.${String(ticketNo).padStart(3,'0')}</span><span>${DRINKS[Math.floor(Math.random()*DRINKS.length)]}</span></div><hr><div class="zh">${esc(Q.zh)}</div><div class="src">${esc(Q.source)}</div></div>`;
+  $('cup').classList.remove('sealed');
+  render(); idleNote();
+  if(slideIn){ const w = $('cupWrap'); w.classList.add('enter'); void w.offsetWidth; w.classList.remove('enter'); }
+}
+function next(){
+  if(!solved) return;
+  if(idx >= deck.length-1) return finish();
+  const w = $('cupWrap'); w.classList.add('leave');
+  setTimeout(() => { w.classList.remove('leave'); idx++; load(true); window.scrollTo({top:0, behavior:'smooth'}); }, 360);
+}
+function start(list, m){
+  mode = m; deck = list; idx = 0; score = 0; combo = 0; maxCombo = 0; firstTry = 0; misses = new Map(); ticketNo = 0;
+  $('startPanel').hidden = true; $('endPanel').hidden = true; load(true);
+}
+function finish(){
+  const total = deck.length, acc = total ? Math.round(firstTry/total*100) : 0, list = [...misses.values()];
+  $('receipt').innerHTML = `<h2>今日打烊結算</h2><div class="sub">辛苦了！${total} 杯全部出餐。</div>
+    <div class="stats"><div><b>${total}</b><span>完成杯數</span></div><div><b>${acc}%</b><span>一次就做對</span></div><div><b>×${maxCombo}</b><span>最高連擊</span></div></div>
+    ${list.length ? `<div style="font-weight:900;margin-top:4px">要再練的 ${list.length} 杯</div>${list.map(m => `<div class="miss">${esc(m.q.zh)}<div class="en">${esc(m.q.en)}</div>${esc(m.q.tip)}${m.traps.size?`<div class="tr">踩到的地雷：${[...m.traps].map(esc).join('、')}</div>`:''}</div>`).join('')}`
+      : `<div class="miss" style="border-color:var(--ok)">一杯暗黑料理都沒有，每杯都一次做對。</div>`}
+    <div class="col">${list.length?`<button class="btn pri" id="redoMiss">只重做這 ${list.length} 杯</button>`:''}
+      <button class="btn sec" id="againRand">再開一班（隨機出單）</button><button class="btn sec" id="againSeq">從第 1 回重來</button></div>`;
+  $('endPanel').hidden = false;
+  const rm = $('redoMiss'); if(rm) rm.onclick = () => start(shuffle(list.map(m => m.q)), 'miss');
+  $('againRand').onclick = () => start(shuffle(QUESTIONS), 'rand');
+  $('againSeq').onclick = () => start(QUESTIONS.slice(), 'seq');
+}
+function setSkel(on){
+  skel = on; document.body.classList.toggle('noskel', !on);
+  $('skelBtn').classList.toggle('on', on); $('skelToggle').checked = on; savePref();
+  if(deck.length) render();
+}
+
+/* ===== 綁定 ===== */
+drawPearls();
+$('clearBtn').onclick = clearCup;
+$('serveBtn').onclick = serve;
+$('skelBtn').onclick = () => setSkel(!skel);
+$('skelToggle').onchange = e => setSkel(e.target.checked);
+$('soundToggle').checked = !muted;
+$('soundToggle').onchange = e => { muted = !e.target.checked; savePref(); };
+setSkel(skel);
+$('menuBtn').onclick = () => { $('resumeBtn').hidden = !deck.length; $('startPanel').hidden = false; };
+$('resumeBtn').onclick = () => { $('startPanel').hidden = true; };
+$('startSeq').onclick = () => start(QUESTIONS.slice(), 'seq');
+$('startRand').onclick = () => start(shuffle(QUESTIONS), 'rand');
+document.addEventListener('keydown', e => { if(e.key === 'Enter' && $('startPanel').hidden && $('endPanel').hidden && deck.length) serve(); });
+</script>
+</body>
+</html>
