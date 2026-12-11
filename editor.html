@@ -439,7 +439,9 @@ function clearAll() {
 // ── CLEAN MD ──
 function cleanMd() {
   let t = editor.value;
-  t = t.replace(/^#{1,6}\s+/gm, '');
+  t = t.replace(/^[ \t]*[\-\*_]{3,10}[ \t]*$/gm, '');   // 分隔線 --- / ***
+  t = t.replace(/^([ \t]*)\*[ \t]+/gm, '$1- ');           // * 分點 → - 分點（保留縮排）
+  t = t.replace(/^([ \t]*)#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/gm, '$1$2'); // 標題 #
   t = t.replace(/\*\*\*(.+?)\*\*\*/g, '$1');
   t = t.replace(/\*\*(.+?)\*\*/g, '$1');
   t = t.replace(/\*(.+?)\*/g, '$1');
@@ -449,9 +451,7 @@ function cleanMd() {
   t = t.replace(/`([^`]+)`/g, '$1');
   t = t.replace(/```[\s\S]*?```/g, '');
   t = t.replace(/^>\s*/gm, '');
-  t = t.replace(/^[\-\*•]\s+/gm, '');
-  t = t.replace(/^\d+\.\s+/gm, '');
-  t = t.replace(/^[\-\*]{3,10}\s*$/gm, '');
+  t = t.replace(/\*{2,}/g, '');                           // 落單的 ** / ***
   t = t.replace(/\[([^\]]+)\]\([^\)]+\)/g, '$1');
   t = t.replace(/\n{3,}/g, '\n\n');
   programmaticSet(t.trim()); toast('✨ MD 格式已清除');
