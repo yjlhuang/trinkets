@@ -15,7 +15,7 @@
    水、圖鑑（found/seenKinds）、頁面的答題進度仍然只寫在第一塊地的 key。 */
 (function(){
 'use strict';
-const VERSION='2.1';
+const VERSION='2.3';
 
 function create(cfg){
 const $=id=>document.getElementById(id);
@@ -468,16 +468,102 @@ function updateHint(){
 cv.addEventListener('pointermove',e=>{
   if(e.pointerType!=='mouse'){hover=null;return}
   const r=cv.getBoundingClientRect();hover={x:(e.clientX-r.left)/W,y:(e.clientY-r.top)/H};
-  cv.style.cursor=critterHit(hover.x,hover.y)?'pointer':'';
+  cv.style.cursor=!glove&&critterHit(hover.x,hover.y)?'pointer':'';
 });
 cv.addEventListener('pointerleave',()=>hover=null);
 cv.addEventListener('click',e=>{
+  if(glove) return;   // v2.2 戴著拔草手套：不滴水、不戳居民（拔草走 pointer 事件）
   const r=cv.getBoundingClientRect();
   const x=(e.clientX-r.left)/W, y=(e.clientY-r.top)/H;
   const c=critterHit(x,y);
   if(c){ poke(c); return; }
   dropAt(x,y);
 });
+
+/* ---------- v2.2 拔草手套 ----------
+   State Ownership：glove（有沒有戴手套）只有 setGlove() 能寫。按鈕、答對題目（addWater）、換地圖、清空土地、freeze
+   都只是呼叫 setGlove()。pullLog（可以復原的）只有 pullOne()、undoPull()、setGlove() 會動。
+   只拔 type 是 grass 的；花、三葉草、特殊植物、樹都拔不掉。草的 color 5 畫起來和普通草一樣，照拔。
+   拔掉＝從 plants 移除，存檔格式不變。不用 Math.random：沒拔草時，測試的亂數順序完全不變。 */
+let glove=false, pullLog=[], stroke=null;   // pullLog：一筆（點一下或滑一次）一個陣列，每項 {p, i 原本的位置}
+const pulled=[], PULL_MS=480;               // 拔起來飛走的草（只有動畫）
+const pullCount=()=>pullLog.reduce((n,a)=>n+a.length,0);
+function setGlove(on){
+  if(on===glove) return;
+  glove=on; pullLog=[]; stroke=null;
+  land.classList.toggle('gloved',glove);
+  updateGloveBtn();
+}
+function updateGloveBtn(){
+  const n=pullCount();
+  G.gloveBtn.textContent=glove?'拔好了':'拔草';
+  G.gloveBtn.setAttribute('aria-pressed',String(glove));
+  G.undoBtn.hidden=!glove||!n;
+  G.undoBtn.textContent='復原（'+n+' 株）';
+}
+const pullR=touch=>touch?9:8*S;              // 滑過去的範圍，px。手機土地矮、草又密，太寬的話滑一次會清掉一大片
+const tapR=touch=>touch?16:8*S;              // 點一下只拔最近的一株，手指範圍放寬比較好點中
+// (X,Y) 附近的草，近的在前：草是從腳底往上長的一條線；k＝算到多高（點一下碰到葉子也算，滑過去只算下半部）
+function grassNear(X,Y,R,k){
+  const out=[];
+  for(const p of plants){
+    if(p.type!=='grass') continue;
+    const h=S*(7+p.v*7)*k, fy=p.y*H, d=Math.hypot(p.x*W-X,clamp(Y,fy-h,fy)-Y);
+    if(d<R) out.push({p,d});
+  }
+  return out.sort((a,b)=>a.d-b.d).map(o=>o.p);
+}
+function pullOne(p){
+  const i=plants.indexOf(p); if(i<0) return;
+  plants.splice(i,1);
+  if(!stroke.log.length) pullLog.push(stroke.log);
+  stroke.log.push({p,i});
+  if(!reduceMotion) pulled.push({p,x:p.x,y:p.y,v:p.v,t0:now()});
+}
+function afterPull(){ updateGloveBtn(); updateHint(); save(); }
+function undoPull(){   // 復原上一筆：倒著放回原本的位置，存檔裡的順序也跟拔之前一樣
+  const log=pullLog.pop(); if(!log) return;
+  stroke=null;
+  for(let k=log.length-1;k>=0;k--){ const {p,i}=log[k]; p.born=now(); plants.splice(Math.min(i,plants.length),0,p); }
+  afterPull();
+}
+const pxOf=e=>{const r=cv.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top]};
+cv.addEventListener('pointerdown',e=>{
+  if(!glove||stroke||switching||(e.pointerType==='mouse'&&e.button)) return;
+  const [x,y]=pxOf(e);
+  stroke={id:e.pointerId,x0:x,y0:y,x,y,slide:false,log:[]};
+  try{ cv.setPointerCapture(e.pointerId); }catch(_){}
+  const g=grassNear(x,y,tapR(e.pointerType!=='mouse'),.9);
+  if(g.length){ pullOne(g[0]); afterPull(); }   // 點一下只拔最近的一株
+});
+cv.addEventListener('pointermove',e=>{
+  if(!glove||!stroke||e.pointerId!==stroke.id) return;
+  const [x,y]=pxOf(e);
+  if(!stroke.slide&&Math.hypot(x-stroke.x0,y-stroke.y0)<6) return;   // 手指點一下時的小抖動不算滑
+  stroke.slide=true;
+  // 滑很快時兩次事件隔很遠，中間補幾個點
+  const R=pullR(e.pointerType!=='mouse'), n0=stroke.log.length, k=Math.max(1,Math.ceil(Math.hypot(x-stroke.x,y-stroke.y)/(R*.8)));
+  for(let i=1;i<=k;i++) grassNear(stroke.x+(x-stroke.x)*i/k,stroke.y+(y-stroke.y)*i/k,R,.5).forEach(pullOne);
+  stroke.x=x; stroke.y=y;
+  if(stroke.log.length>n0) afterPull();
+});
+const endStroke=e=>{ if(stroke&&e.pointerId===stroke.id) stroke=null; };
+cv.addEventListener('pointerup',endStroke);
+cv.addEventListener('pointercancel',endStroke);
+function drawPulled(t){   // 往上拔起來、帶一點土，慢慢淡掉
+  for(let i=pulled.length-1;i>=0;i--){
+    const q=pulled[i], k=(t-q.t0)/PULL_MS;
+    if(k>=1){ pulled.splice(i,1); continue; }
+    if(k<0) continue;
+    const e=1-(1-k)*(1-k), side=hash(q.p.seed,5)<.5?-1:1, X=q.x*W, Y=q.y*H;
+    ctx.save(); ctx.globalAlpha=Math.min(1,(1-k)*1.8);
+    ctx.fillStyle=PAL.trunk;
+    for(let j=0;j<3;j++){ ctx.beginPath();ctx.arc(X+(j-1)*S*(2+e*4),Y-Math.sin(k*Math.PI)*S*(3+hash(q.p.seed,j+7)*4),S*.8,0,TAU);ctx.fill(); }
+    ctx.translate(X+side*e*5*S,Y-e*15*S); ctx.rotate(side*e*.5);
+    drawGrass({seed:q.p.seed},0,0,q.v,1,0);
+    ctx.restore();
+  }
+}
 
 /* ================= little residents =================
    露露 (dew)  — a living water drop; moves in beside a pond, hops along the bank, sits on lily pads
@@ -1414,6 +1500,31 @@ const GUIDE_CSS=`
 .map-btn .dot{width:8px;height:8px;border-radius:50%;background:var(--wrong)}
 .map-btn .dot[hidden]{display:none}
 .stale:not([hidden]) ~ .map-btn{display:none}
+.glove-btn,.undo-btn{position:absolute;right:.75rem;font-size:.9rem;color:var(--ink);background:var(--panel);border:0;border-radius:999px;padding:.35rem .9rem;cursor:pointer;opacity:.9}
+.glove-btn{top:3.2rem}
+.undo-btn{top:5.65rem}
+.glove-btn:hover,.undo-btn:hover{opacity:1}
+.glove-btn[aria-pressed="true"]{background:var(--right);color:var(--panel);opacity:1}
+.undo-btn[hidden]{display:none}
+.stale:not([hidden]) ~ .glove-btn,.stale:not([hidden]) ~ .undo-btn{display:none}
+.tool-btn{display:none}
+@media (max-width:760px){   /* v2.3 手機：四顆鈕收進右上角一顆，土地才有地方點 */
+  .tool-btn{position:absolute;right:.75rem;top:.75rem;width:2.5rem;height:2.5rem;display:grid;place-items:center;padding:0;color:var(--ink);background:var(--panel);border:0;border-radius:50%;cursor:pointer;opacity:.85}
+  .tool-btn svg{width:1.15rem;height:1.15rem;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+  .tool-btn .dot{position:absolute;right:.1rem;top:.1rem;width:9px;height:9px;border-radius:50%;background:var(--wrong)}
+  .tool-btn .dot[hidden]{display:none}
+  .stale:not([hidden]) ~ .tool-btn,.land.gloved .tool-btn{display:none}
+  .land:not(.menu-open) .guide-btn,.land:not(.menu-open) .map-btn,.land:not(.menu-open) .snap,.land:not(.menu-open):not(.gloved) .glove-btn{display:none}
+  .land.menu-open .guide-btn,.land.menu-open .map-btn,.land.menu-open .snap,.land.menu-open .glove-btn{left:auto;right:.75rem;padding:.5rem 1rem;opacity:1}
+  .land.menu-open .guide-btn{top:3.75rem}
+  .land.menu-open .glove-btn{top:6.4rem}
+  .land.menu-open .snap{top:9.05rem}
+  .land.menu-open .map-btn{top:11.7rem}
+  .land.gloved .glove-btn{top:.75rem;padding:.5rem 1rem}
+  .land.gloved .undo-btn{top:.75rem;right:6.4rem;padding:.5rem 1rem}
+}
+.land.gloved{-webkit-user-select:none;user-select:none}
+.land.gloved canvas{touch-action:none;cursor:grab}
 .guide{position:fixed;inset:0;z-index:20;background:rgba(18,22,14,.5);display:grid;place-items:center;padding:1.25rem;animation:gfade .2s ease-out}
 .guide[hidden]{display:none}
 @keyframes gfade{from{opacity:0}to{opacity:1}}
@@ -1478,6 +1589,18 @@ const G={};   // 圖鑑的 DOM（元素參考，不靠 getElementById）
   mb.className='map-btn'; mb.id='mapBtn'; mb.type='button'; mb.hidden=true;
   mb.innerHTML='<span class="ml"></span><i class="dot" hidden></i>';
   land.appendChild(mb);
+  // v2.2 拔草、復原：放右上角「存成圖片」下面
+  const gb=document.createElement('button');
+  gb.className='glove-btn'; gb.id='gloveBtn'; gb.type='button'; gb.textContent='拔草'; gb.setAttribute('aria-pressed','false');
+  land.appendChild(gb);
+  const ub=document.createElement('button');
+  ub.className='undo-btn'; ub.id='undoBtn'; ub.type='button'; ub.hidden=true;
+  land.appendChild(ub);
+  // v2.3 手機的工具鈕（寬螢幕用 CSS 藏起來）
+  const tb=document.createElement('button');
+  tb.className='tool-btn'; tb.id='toolBtn'; tb.type='button'; tb.setAttribute('aria-label','土地工具'); tb.setAttribute('aria-expanded','false');
+  tb.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg><i class="dot" hidden></i>';
+  land.appendChild(tb);
   const dlg=document.createElement('div');
   dlg.className='guide'; dlg.id='guide'; dlg.hidden=true;
   dlg.setAttribute('role','dialog'); dlg.setAttribute('aria-modal','true'); dlg.setAttribute('aria-labelledby','gTitle');
@@ -1489,7 +1612,7 @@ const G={};   // 圖鑑的 DOM（元素參考，不靠 getElementById）
     '<div class="g-bkbtns"><button type="button" id="gBkSave">下載備份</button><button type="button" id="gBkLoad">從備份還原</button>'+
     '<input type="file" id="gBkFile" accept=".json,application/json" hidden></div><p class="g-bknote" id="gBkNote"></p></footer></div>';
   document.body.appendChild(dlg);
-  Object.assign(G,{guideBtn:btn, mapBtn:mb, gcount:btn.querySelector('.gc'), gdot:btn.querySelector('.dot'), guide:dlg,
+  Object.assign(G,{guideBtn:btn, mapBtn:mb, gloveBtn:gb, undoBtn:ub, toolBtn:tb, gcount:btn.querySelector('.gc'), gdot:btn.querySelector('.dot'), guide:dlg,
     gBar:dlg.querySelector('#gBar'), gSub:dlg.querySelector('#gSub'), gLand:dlg.querySelector('#gLand'), gClose:dlg.querySelector('.g-close'), gBody:dlg.querySelector('.g-body'),
     gBkInfo:dlg.querySelector('#gBkInfo'), gBkSave:dlg.querySelector('#gBkSave'), gBkLoad:dlg.querySelector('#gBkLoad'),
     gBkFile:dlg.querySelector('#gBkFile'), gBkNote:dlg.querySelector('#gBkNote')});
@@ -1696,6 +1819,7 @@ function updateGuideBtn(){
   const items=shownItems(), n=items.filter(e=>found[e.k]).length;
   G.gcount.textContent=n+'/'+items.length;
   G.gdot.hidden=!Object.keys(newFound).length;
+  updateToolDot();
 }
 
 /* ---------- portraits: the real drawing code, pointed at a small canvas ---------- */
@@ -1870,7 +1994,7 @@ function sizePortraits(){
 function closeGuide(){
   G.guide.hidden=true; portraits.length=0;
   newFound={}; updateGuideBtn(); save();
-  G.guideBtn.focus({preventScroll:true});
+  (G.guideBtn.offsetParent?G.guideBtn:G.toolBtn).focus({preventScroll:true});   // 手機上圖鑑鈕收在選單裡
 }
 function renderPortraits(t){
   if(G.guide.hidden) return;
@@ -2443,6 +2567,7 @@ function paint(t,withHover){
   for(const f of flies) drawFly(f,t);
   drawSleigh(t);
   drawSparks(t);
+  if(pulled.length) drawPulled(t);
   if(!withHover) return;
   drawSnow();
   for(let i=falls.length-1;i>=0;i--){
@@ -2450,7 +2575,9 @@ function paint(t,withHover){
     if(k>=1){falls.splice(i,1);rings.push({x:f.x,y:f.y,t0:t,type:'splash'});continue}
     drawDrop(f.x*W,f.y*H-(1-k*k)*160*S,S*1.1,1);
   }
-  if(hover && water>0){
+  if(glove){   // v2.2 滑鼠：圈出會拔到的範圍，不畫水滴
+    if(hover){ ctx.strokeStyle='rgba(255,255,255,.9)';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(hover.x*W,hover.y*H,pullR(false),0,TAU);ctx.stroke(); }
+  }else if(hover && water>0){
     ctx.fillStyle=PAL.shadow;
     ctx.beginPath();ctx.ellipse(hover.x*W,hover.y*H,6*S,2.5*S,0,0,Math.PI*2);ctx.fill();
     drawDrop(hover.x*W,hover.y*H-22*S-(reduceMotion?0:Math.sin(t*.004)*2*S),S,.85);
@@ -2487,8 +2614,8 @@ function switchMap(name){
   if(name===activeMap||!maps[name]||(name==='forest'&&!forestOpen)) return false;
   const wait=busyUntil-now();
   if(wait>0){ if(!switching){ switching=true; setTimeout(()=>{ switching=false; switchMap(name); },wait+30); } return true; }
-  gen++;
-  for(const a of [falls,rings,sparks,puffSeeds,gifts,petals]) a.length=0;
+  gen++; setGlove(false);
+  for(const a of [falls,rings,sparks,puffSeeds,gifts,petals,pulled]) a.length=0;
   sleigh=null; hover=null;
   activeMap=name; bindMap(); buildGround();
   if(name==='forest') forestSeen=true;
@@ -2500,8 +2627,35 @@ function updateMapBtn(){
   const b=G.mapBtn; b.hidden=!forestOpen;
   b.querySelector('.ml').textContent=inForest()?'← 回第一塊地':'去水邊樹林 →';
   b.querySelector('.dot').hidden=forestSeen||inForest();
+  updateToolDot();
 }
+/* v2.3 手機的工具選單。State Ownership：menuOpen 只有 setMenu() 能寫；工具鈕、選了任何一項、點土地、答對題目、freeze 都只呼叫它。
+   寬螢幕四顆鈕一直都在，menu-open 這個 class 沒有作用。 */
+let menuOpen=false;
+function setMenu(on){
+  if(on===menuOpen) return;
+  menuOpen=on; land.classList.toggle('menu-open',on);
+  G.toolBtn.setAttribute('aria-expanded',String(on));
+  G.toolBtn.querySelector('path').setAttribute('d',on?'M6 6l12 12M18 6L6 18':'M4 7h16M4 12h16M4 17h16');
+  updateToolDot();
+}
+// 收著的時候，圖鑑或水邊樹林有紅點，工具鈕上也要看得到
+function updateToolDot(){ G.toolBtn.querySelector('.dot').hidden=menuOpen||(G.gdot.hidden&&(G.mapBtn.hidden||G.mapBtn.querySelector('.dot').hidden)); }
+G.toolBtn.onclick=e=>{ if(e.detail) G.toolBtn.blur(); setMenu(!menuOpen); };
+land.addEventListener('click',e=>{   // capture：選單開著時點土地只收選單，不會不小心滴水；選了一項就收起來
+  if(!menuOpen||G.toolBtn.contains(e.target)) return;
+  setMenu(false);
+  if(e.target===cv) e.stopPropagation();
+},true);
 G.mapBtn.onclick=()=>switchMap(inForest()?'home':'forest');
+// v2.2 拔草。用滑鼠／手指按完就放掉焦點，不然接著按 Enter 想跳下一題，會變成又按到這顆鈕
+G.gloveBtn.onclick=e=>{
+  if(e.detail) G.gloveBtn.blur();
+  if(glove){ const n=pullCount(); setGlove(false); if(n) emit('message','拔了 '+n+' 株草'); return; }
+  if(!plants.some(p=>p.type==='grass')){ emit('message','這裡還沒有草可以拔'); return; }
+  setGlove(true); emit('message','點一下或滑過去，只會拔到草');
+};
+G.undoBtn.onclick=e=>{ if(e.detail) G.undoBtn.blur(); undoPull(); };
 
 /* ================= 存檔 =================
    第一塊地：寫回頁面原本的 key，v1 格式不變（一律從 maps.home 寫，不管現在在哪塊地）。
@@ -2587,8 +2741,8 @@ function load(){
 /* ================= 清空土地 ================= */
 // v2.0 只清現在這塊地；清水邊樹林＝回到開局，地不會關掉。水照舊歸零。
 function reset(){
-  gen++;
-  for(const a of [plants,wets,ponds,flies,falls,rings,critters,sparks,keepCritters,puffSeeds,gifts,flakes,petals]) a.length=0;
+  gen++; setGlove(false);
+  for(const a of [pulled,plants,wets,ponds,flies,falls,rings,critters,sparks,keepCritters,puffSeeds,gifts,flakes,petals]) a.length=0;
   sleigh=null;
   if(inForest()){ maps.forest.n=0; seedForest(maps.forest); }
   seenKinds={};         // 圖鑑紀錄 found 不清
@@ -2713,9 +2867,9 @@ requestAnimationFrame(frame);
 const api={
   VERSION,
   load, save, reset, on,
-  addWater(n){ n=n|0; if(n<=0) return; water+=n; syncWater(true); critterCheer(); streakTick(); },   // 答對：居民一起跳；連續答對會來小雲
+  addWater(n){ n=n|0; if(n<=0) return; water+=n; setGlove(false); setMenu(false); syncWater(true); critterCheer(); streakTick(); },   // 答對：居民一起跳；連續答對會來小雲
   refresh(){ syncWater(false); },               // 啟動時畫一次水滴列與提示字
-  freeze(){ frozen=true; clearTimeout(saveT); },
+  freeze(){ setGlove(false); setMenu(false); frozen=true; clearTimeout(saveT); },
   get water(){ return water; },
   get activeMap(){ return activeMap; },
   get forestOpen(){ return forestOpen; },   // v2.0
@@ -2730,7 +2884,7 @@ const api={
       fade:(()=>{const vs=critterViews(t);return plants.map(p=>vs.length&&p.type!=='lily'?foliageAlpha(p,p.x*W,p.y*H,vs):1)})(),
       plants:plants.map(p=>({type:p.type,x:p.x,y:p.y})), ponds:ponds.map(p=>({x:p.x,y:p.y,r:p.r})), W, H, S,
       found:{...found}, newFound:{...newFound}, seenKinds:{...seenKinds}, guideOpen:!G.guide.hidden, now:t,
-      map:activeMap, forestOpen, n:maps.forest?maps.forest.n:0, homePlants:maps.home.plants.length, petals:petals.length,
+      map:activeMap, forestOpen, n:maps.forest?maps.forest.n:0, homePlants:maps.home.plants.length, petals:petals.length, glove, pulls:pullCount(), menuOpen,   // v2.2／v2.3
       plantsFull:plants.map(p=>({type:p.type,x:p.x,y:p.y,stage:p.stage,color:p.color,nb:p.nb})),
     };
   },
