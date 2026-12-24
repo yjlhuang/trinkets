@@ -11,9 +11,10 @@ if ($Remove) {
 }
 $script = Join-Path $PSScriptRoot 'desk-clock.ps1'
 $u = "$env:USERDOMAIN\$env:USERNAME"
-$a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$script`"" -WorkingDirectory $PSScriptRoot
+$a = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument "`"$PSScriptRoot\desk-clock-hidden.vbs`"" -WorkingDirectory $PSScriptRoot
 $t = New-ScheduledTaskTrigger -AtLogOn -User $u
 $t.Delay = "PT${DelaySeconds}S"
 $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
 $p = New-ScheduledTaskPrincipal -UserId $u -LogonType Interactive -RunLevel Limited
 Register-ScheduledTask -TaskName $name -Action $a -Trigger $t -Settings $s -Principal $p -Description "登入後延遲 $DelaySeconds 秒啟動 Desk Clock" -Force | Select-Object TaskName, State
+
