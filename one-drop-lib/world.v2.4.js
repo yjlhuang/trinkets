@@ -15,7 +15,7 @@
    水、圖鑑（found/seenKinds）、頁面的答題進度仍然只寫在第一塊地的 key。 */
 (function(){
 'use strict';
-const VERSION='2.2';
+const VERSION='2.4';
 
 function create(cfg){
 const $=id=>document.getElementById(id);
@@ -92,6 +92,7 @@ const TAU=Math.PI*2;
 const today=()=>cfg.today?cfg.today():new Date();
 const autumn=()=>{const m=today().getMonth();return m===9||m===10};
 const december=()=>today().getMonth()===11;   // v1.7：十二月限定（公公、雪橇、聖誕紅、小雪）
+const january=()=>today().getMonth()===0;     // v2.4：一月限定（文昌帝君、包中粽子、聰明蔥、露露的狀元帽）
 // v1.5：南瓜上限 6 顆只算橘的（v1.3 連白的一起算，而且南瓜不會消失，6 顆橘的長滿後白南瓜就永遠出不來）。
 // 橘的還沒滿：照舊，每顆 3% 是白的；橘的滿了：之後的南瓜機會只會長白南瓜（50%），白的最多 2 顆。
 // 回傳要長的顏色，不長就回傳 null。
@@ -109,11 +110,14 @@ function poinColor(){
 }
 // v1.8：顏色在真的長出來那一刻才決定（滴水到長出來隔了幾百毫秒，點很快時先決定顏色會超過上限）
 function addPoin(x,y){ const pc=poinColor(); return pc===null?null:addPlant('poinsettia',x,y,{color:pc}); }
+// v2.4 聰明蔥：一塊地最多 8 株，沒有稀有版。跟聖誕紅一樣一長出來就是第 2 階（認得出來、當場登錄圖鑑）
+const SCALLION_CAP=8, scallions=()=>plants.filter(p=>p.type==='scallion').length;
+function addScallion(x,y){ return scallions()>=SCALLION_CAP?null:addPlant('scallion',x,y,{color:0}); }
 // v2.0：南瓜也一樣（待辦：v1.3 起顏色在滴下去時就決定，連點很快時白南瓜會超過 2 顆）。滴下去時照舊決定「要不要長南瓜」，長出來那一刻再決定顏色
 function addPumpkin(x,y){ const pc=pumpkinColor(); return pc===null?null:addPlant('pumpkin',x,y,{color:pc}); }
 // v1.3：植物分組。outcome() 用它決定「從這株長出什麼」；不在分組裡的會被當成樹（舊程式的 else 分支）
 // v2.0 香蒲、蕨、鈴蘭算草（水邊樹林才長）
-const GRASSY={grass:1,mushroom:1,clover:1,pumpkin:1,cattail:1,fern:1,lilyvalley:1}, FLOWERY={flower:1,sunflower:1,tulip:1,poinsettia:1};   // v1.7 聖誕紅算花（不在分組裡會被當成樹）
+const GRASSY={grass:1,mushroom:1,clover:1,pumpkin:1,cattail:1,fern:1,lilyvalley:1,scallion:1}, FLOWERY={flower:1,sunflower:1,tulip:1,poinsettia:1};   // v1.7 聖誕紅算花（不在分組裡會被當成樹）
 const treeKey=p=>inForest()?(isWillow(p)?'willow':'oak'):'tree';   // v2.0 大樹的圖鑑格：第一塊地是「大樹」，水邊樹林分橡樹、垂柳
 // v1.3：新植物的圖鑑格。min＝長到第幾階才登錄；稀有＝color 5（跟紫花同一個機率）
 const PKEY={clover:{type:'clover',rare:false,min:1},cloverR:{type:'clover',rare:true,min:1},
@@ -121,6 +125,7 @@ const PKEY={clover:{type:'clover',rare:false,min:1},cloverR:{type:'clover',rare:
   tulip:{type:'tulip',rare:false,min:3},tulipR:{type:'tulip',rare:true,min:3},
   pumpkin:{type:'pumpkin',rare:false,min:3},pumpkinR:{type:'pumpkin',rare:true,min:3},
   poinsettia:{type:'poinsettia',rare:false,min:2},poinsettiaR:{type:'poinsettia',rare:true,min:2},
+  scallion:{type:'scallion',rare:false,min:2},   // v2.4
   // v2.0 水邊樹林
   cattail:{type:'cattail',rare:false,min:3},cattailR:{type:'cattail',rare:true,min:3},
   fern:{type:'fern',rare:false,min:2},fernR:{type:'fern',rare:true,min:2},
@@ -214,7 +219,7 @@ function makePond(x,y){
 // v1.5：土地長滿（超過 FULL 株）以後，只有特殊植物還能長：換掉附近一株普通的草或花，總數不變。
 // 普通版在地上已經有 ROOM_CAP 株以上就不換（免得整片草地慢慢變成三葉草），稀有版（color 5）一律可以換。
 // 南瓜的數量由 pumpkinColor() 管。
-const FULL=900, ROOM_CAP={clover:40,sunflower:12,tulip:12,pumpkin:Infinity,poinsettia:Infinity};   // 聖誕紅的數量由 poinColor() 管
+const FULL=900, ROOM_CAP={clover:40,sunflower:12,tulip:12,pumpkin:Infinity,poinsettia:Infinity,scallion:Infinity};   // 聖誕紅的數量由 poinColor() 管
 // v1.7：大樹上限。中樹（stage 2）的樹冠已經很大，一起算。到了上限：小樹苗不再長大、不再冒新樹苗。
 // 新樹苗只長在「樹區」：後排（y .2～.32，再往上樹冠會超出土地）或左右邊緣。樹區外的大樹畫成半透明（舊存檔的樹不動）。
 const TREE_CAP=5;
@@ -227,7 +232,8 @@ function toTreeZone(x,y){
 }
 const plainPlant=q=>(q.type==='grass'||q.type==='flower')&&q.color!==5;
 function dropPlant(q){const i=plants.indexOf(q);if(i>=0)plants.splice(i,1)}
-// 南瓜很矮，擋在它前面（畫在它後面、y 比較大）的普通草花最多換掉 2 株，讓它看得到
+// 南瓜（v2.4 還有聰明蔥，臉在最下面）很矮，擋在它前面（畫在它後面、y 比較大）的普通草花最多換掉 2 株，讓它看得到
+const LOW={pumpkin:1,scallion:1};
 function clearFront(x,y){
   const blk=plants.filter(q=>plainPlant(q)&&q.y>y&&(q.y-y)*H<Math.min(PLANT_BOX[q.type][1],30)*S&&Math.abs(q.x-x)*W<(PLANT_BOX[q.type][0]+10)*S)
     .sort((a,b)=>dist(a.x,a.y,x,y)-dist(b.x,b.y,x,y)).slice(0,2);
@@ -258,16 +264,17 @@ function addPlant(type,x,y,opts={}){
   if(color===undefined) color = chance(.03) ? 5 : Math.floor(Math.random()*5);
   if(full){
     if(color!==5 && plants.filter(q=>q.type===type&&q.color!==5).length>=ROOM_CAP[type]) return null;
-    if(!(type==='pumpkin'&&clearFront(x,y)) && !makeRoom(x,y)) return null;
-  }else if(type==='pumpkin') clearFront(x,y);
+    if(!(LOW[type]&&clearFront(x,y)) && !makeRoom(x,y)) return null;
+  }else if(LOW[type]) clearFront(x,y);
   // v1.8：聖誕紅一長出來就是第 2 階（開紅花、登錄圖鑑）；第 1 階只有綠葉，學生認不出來，長滿的地也很難剛好滴到旁邊讓它長大
-  const p={type,x,y,stage:opts.stage||(type==='poinsettia'?2:1),v:0,born:now(),seed:Math.random(),color};
+  const p={type,x,y,stage:opts.stage||(type==='poinsettia'||type==='scallion'?2:1),v:0,born:now(),seed:Math.random(),color};
   if(inForest()) p.nb=maps.forest.n;   // v2.0 輪替：第幾滴長出來的（存檔第 7 欄）
   plants.push(p);
   if(activeMap==='home'&&!forestOpen&&plants.length>=OPEN_AT) setTimeout(()=>openForest(false),1200);   // v2.0 第一塊地長到 300 株就開第二塊地
   if(type==='flower'&&color===5) record('violet');
   if(type==='mushroom') record('ring');
   if(type==='clover') record(color===5?'cloverR':'clover');
+  if(type==='scallion') record('scallion');
   if(type==='poinsettia') record(color===5?'poinsettiaR':'poinsettia');
   if(type==='flower' && color===5 && opts.color===undefined) emit('discover',{kind:'rare-flower',x,y,map:activeMap,color});
   return p;
@@ -323,6 +330,7 @@ function outcome(x,y){
     // v1.3：秋天（10～11 月）空地偶爾冒出南瓜藤
     if(autumn() && chance(.05)){ const pc=pumpkinColor(); if(pc!==null){ acts.push(()=>addPumpkin(x,y)); return; } }
     if(december() && chance(.1) && poinColor()!==null){ acts.push(()=>addPoin(x,y)); return; }
+    if(january() && chance(.1) && scallions()<SCALLION_CAP){ acts.push(()=>addScallion(x,y)); return; }
     const lush=near.length>=4, t=Math.random();
     if(t<(lush?.62:.72)) acts.push(()=>addPlant('grass',x,y));
     else if(t<(lush?.88:.94)) acts.push(()=>addPlant('flower',x,y));
@@ -350,8 +358,10 @@ function outcome(x,y){
         if(chance(.12)){const [a,b]=around(x,y,.02,.06);acts.push(()=>addPlant('flower',a,b))}
         if(autumn() && chance(.03)){const pc=pumpkinColor();if(pc!==null){const [a,b]=around(x,y,.03,.07);acts.push(()=>addPumpkin(a,b))}}
         if(december() && chance(.08)){const [a,b]=around(x,y,.03,.07);acts.push(()=>addPoin(a,b))}
+        if(january() && chance(.08)){const [a,b]=around(x,y,.03,.07);acts.push(()=>addScallion(a,b))}
       }else if(FLOWERY[src.type]){
         if(december() && chance(.08)){const [a,b]=around(src.x,src.y,.03,.07);acts.push(()=>addPoin(a,b))}
+        if(january() && chance(.08)){const [a,b]=around(src.x,src.y,.03,.07);acts.push(()=>addScallion(a,b))}
         const fc=src.type==='flower'?src.color:src.type==='sunflower'?1:undefined;
         for(let i=0,k=1+(chance(.4)?1:0);i<k;i++){const [a,b]=around(src.x,src.y,.025,.07);acts.push(()=>addPlant('flower',a,b,{color:fc!==undefined&&chance(.8)?fc:undefined}))}
         if(chance(.5)){const [a,b]=around(x,y,.02,.05);acts.push(()=>addPlant('grass',a,b))}
@@ -468,13 +478,15 @@ function updateHint(){
 cv.addEventListener('pointermove',e=>{
   if(e.pointerType!=='mouse'){hover=null;return}
   const r=cv.getBoundingClientRect();hover={x:(e.clientX-r.left)/W,y:(e.clientY-r.top)/H};
-  cv.style.cursor=!glove&&critterHit(hover.x,hover.y)?'pointer':'';
+  cv.style.cursor=!glove&&(giftHit(hover.x,hover.y)||critterHit(hover.x,hover.y))?'pointer':'';
 });
 cv.addEventListener('pointerleave',()=>hover=null);
 cv.addEventListener('click',e=>{
   if(glove) return;   // v2.2 戴著拔草手套：不滴水、不戳居民（拔草走 pointer 事件）
   const r=cv.getBoundingClientRect();
   const x=(e.clientX-r.left)/W, y=(e.clientY-r.top)/H;
+  const gf=giftHit(x,y);
+  if(gf){ tapGift(gf); return; }   // v2.4 禮物和小祝福可以點（不滴水）
   const c=critterHit(x,y);
   if(c){ poke(c); return; }
   dropAt(x,y);
@@ -573,17 +585,18 @@ function drawPulled(t){   // 往上拔起來、帶一點土，慢慢淡掉
    critters 住在 maps[activeMap] 裡（bindMap）；提示文字走 message 事件，由頁面的 toast 顯示。 */
 const sparks=[];
 let seenKinds={};
-const CR={dew:7.4, moss:9.2, cap:7.2, bee:6, ladybug:7, puff:8, cloud:8, santa:8.6, frog:8, pebble:8, acorn:7, leaf:7, beans:6.2};
+const CR={dew:7.4, moss:9.2, cap:7.2, bee:6, ladybug:7, puff:8, cloud:8, santa:8.6, wenchang:9.6, zongzi:7.4, frog:8, pebble:8, acorn:7, leaf:7, beans:6.2};
 // v1.7：客人（呵呵公公）：只在十二月、只在記憶體（serialize 會跳過），不佔 15 隻居民的名額，一塊地最多一位
-const GUEST={santa:1};
+const GUEST={santa:1,wenchang:1,zongzi:1};   // v2.4 一月的文昌帝君、包中粽子
 const FIRST={dew:'水塘邊住進了一顆小露珠',moss:'草地上滾來一顆愛睡覺的苔球',cap:'蘑菇圈裡，好像有誰在偷看',
   bee:'花圃裡飛來一隻嗡嗡',ladybug:'花叢裡跑來一隻點點',puff:'草地上飄來一團毛毛',cloud:'答對好多題，飄來一朵小雲',
   santa:'聖誕公公揹著禮物來了！點點看他',
+  wenchang:'文昌帝君拿著毛筆來了！點點看他',zongzi:'來了一顆綁頭帶的包中粽子',
   frog:'睡蓮葉上跳來一隻呱呱',pebble:'水塘邊有一顆石頭在打呼',acorn:'大樹下滾來一顆橡橡',leaf:'有一片葉子醒過來了',beans:'花叢旁邊搬來了搬搬隊'};
 const RARE={dew:'來了一顆會變色的露珠',moss:'這顆苔球別著一朵稀有的花',cap:'冒出一朵沒見過顏色的小蕈寶',
   bee:'這隻嗡嗡是藍色條紋的',ladybug:'來了一隻黃色的點點',puff:'飄來一團粉紅色的毛毛',cloud:'小雲身邊掛著一段彩虹',
   frog:'來了一隻粉紅色的呱呱',pebble:'這顆石石身上有花紋',acorn:'金色的橡橡！',leaf:'一片楓紅的葉葉'};
-const NORARE={santa:1,beans:1};   // 沒有稀有版（公公的稀有版是雪橇；搬搬隊三色一組就是特色）
+const NORARE={santa:1,beans:1,wenchang:1,zongzi:1};   // 沒有稀有版（公公的稀有版是雪橇；搬搬隊三色一組就是特色）
 // v2.0 水邊樹林自己的居民。森林裡第一塊地那幾種（露露、小雲…）最多 6 隻，名額留給這些（不然 15 隻很快被露露、小雲佔滿，搬搬隊來不了）
 const NATIVE={frog:1,pebble:1,acorn:1,leaf:1,beans:1}, VISITOR_CAP=6;
 // v1.3：飛在空中的居民（不會被植物擋、也不會把新植物推開）；alt 是離地高度（S 單位）
@@ -601,7 +614,7 @@ function newCritter(kind,x,y,home,o={}){
   // v2.0 水邊樹林居民的狀態：計時起點用 seed 算（不呼叫 Math.random，第一塊地的亂數順序不變）。
   // 每個欄位都要有初值：石石的 rolled 沒給的時候，位置會算成 NaN、存檔變 null
   Object.assign(c,{croak:-1e9,nextCroak:t+2500+hash(c.seed,41)*2500,roll:-1e9,rolled:true,awake:-1e9,wob:-1e9,nextWob:t+4000+hash(c.seed,42)*3000,
-    lst:'sit',lt0:t,ldur:2500+hash(c.seed,43)*2000,rot:0,spin:-1e9,carry:false,petal:null});
+    write:-1e9,lst:'sit',lt0:t,ldur:2500+hash(c.seed,43)*2000,rot:0,spin:-1e9,carry:false,petal:null});
   return c;
 }
 function makeCritter(kind,x,y,home,o={}){
@@ -625,7 +638,13 @@ function makeCritter(kind,x,y,home,o={}){
 }
 function nearestPond(x,y){let b=null,bd=1e9;for(const p of ponds){const d=dist(p.x,p.y,x,y);if(d<bd){bd=d;b=p}}return b}
 function ringSpot(c){const a=Math.random()*Math.PI*2,rr=(.05+Math.random()*.02)*U;return [c.hx+Math.cos(a)*rr/W,c.hy+Math.sin(a)*rr*.5/H]}
+// v2.4 一月的客人不要站到土地邊緣，不然帽子和空中的「中」會被切掉
+const inView=(x,y)=>[clamp(x,Math.min(.3,20*S/W),1-Math.min(.3,20*S/W)),clamp(y,Math.min(.5,38*S/H),.97)];
 function critterTarget(c){
+  if(c.kind==='wenchang'||c.kind==='zongzi'){
+    for(let i=0;i<8;i++){const a=around(c.hx,c.hy,0,.12),t=inView(a[0],a[1]);if(!wetAt(t[0],t[1])) return t}
+    return [c.x,c.y];
+  }
   if(c.kind==='dew'){
     const p=nearestPond(c.hx,c.hy);
     if(!p) return around(c.x,c.y,.01,.04);
@@ -723,19 +742,19 @@ function updateCritters(t,dt){
     if(d<1.5){
       if(c.kind==='beans'){ beansArrive(c,t); continue; }
       c.tgt=null;c.t0=t;c.wait=c.kind==='moss'?3000+Math.random()*6000:c.kind==='cap'?1500+Math.random()*2500:c.kind==='frog'?2000+Math.random()*2500:1200+Math.random()*3000;continue}
-    if(c.kind==='moss'||c.kind==='santa'||c.kind==='beans'){
-      const f=Math.min(1,(c.kind==='santa'?.03:c.kind==='beans'?(c.carry?.024:.032):.016)*U*dt/d);
+    if(c.kind==='moss'||c.kind==='santa'||c.kind==='wenchang'||c.kind==='beans'){
+      const f=Math.min(1,(c.kind==='santa'?.03:c.kind==='wenchang'?.025:c.kind==='beans'?(c.carry?.024:.032):.016)*U*dt/d);
       if(Math.abs(c.tgt[0]-c.x)>1e-4) c.face=c.tgt[0]>c.x?1:-1;
       c.x+=(c.tgt[0]-c.x)*f;c.y+=(c.tgt[1]-c.y)*f;c.moving=t;
       continue;
     }
     const bug=c.kind==='ladybug';   // 點點：一小步一小步地蹦（橫著滑會像蜘蛛）
-    const frog=c.kind==='frog', acorn=c.kind==='acorn';   // v2.0 呱呱一跳就到下一片葉子；橡橡搖搖擺擺地小步走
-    const step=(c.kind==='dew'?.032:bug?.02:frog?.08:acorn?.012:.014)*U, f=Math.min(1,step/d);
-    const dur=c.kind==='dew'?380:bug?200:frog?540:acorn?280:240;
+    const frog=c.kind==='frog', acorn=c.kind==='acorn', zong=c.kind==='zongzi';   // v2.0 呱呱一跳就到下一片葉子；橡橡搖搖擺擺地小步走
+    const step=(c.kind==='dew'||zong?.032:bug?.02:frog?.08:acorn?.012:.014)*U, f=Math.min(1,step/d);
+    const dur=c.kind==='dew'?380:zong?420:bug?200:frog?540:acorn?280:240;
     if(reduceMotion){c.x+=(c.tgt[0]-c.x)*f;c.y+=(c.tgt[1]-c.y)*f;c.t0=t;c.wait=400;continue}
-    startHop(c,c.x+(c.tgt[0]-c.x)*f,c.y+(c.tgt[1]-c.y)*f,t,dur,c.kind==='dew'?9:bug?2.6:frog?15:acorn?3.5:4);
-    c.t0=t;c.wait=dur+(c.kind==='dew'?120+Math.random()*260:bug?40+Math.random()*90:frog?200+Math.random()*200:acorn?60+Math.random()*120:200+Math.random()*350);
+    startHop(c,c.x+(c.tgt[0]-c.x)*f,c.y+(c.tgt[1]-c.y)*f,t,dur,c.kind==='dew'||zong?9:bug?2.6:frog?15:acorn?3.5:4);
+    c.t0=t;c.wait=dur+(c.kind==='dew'||zong?120+Math.random()*260:bug?40+Math.random()*90:frog?200+Math.random()*200:acorn?60+Math.random()*120:200+Math.random()*350);
   }
   for(let i=sparks.length-1;i>=0;i--) if(t-sparks[i].t0>1100) sparks.splice(i,1);
   for(let i=petals.length-1;i>=0;i--) if(!petals[i].taken&&t-petals[i].t0>45000) petals.splice(i,1);   // v2.0 沒人扛的花瓣 45 秒後被風吹走
@@ -846,6 +865,7 @@ function drawDew(c,t,p,g){
   cheeks(r*.62,-r*.68,r*.17);
   ctx.strokeStyle='#2a2a2a';ctx.lineWidth=r*.09;ctx.lineCap='round';
   ctx.beginPath();ctx.arc(lk,-r*.76,happy(c,t)?r*.16:r*.09,Math.PI*.15,Math.PI*.85);ctx.stroke();
+  if(january()){ctx.translate(0,-r*1.52);scholarHat(r,t,c.seed,p.lift)}   // v2.4 一月戴狀元帽（只有畫法，不進存檔）
   ctx.restore();
 }
 function drawMoss(c,t,p,g){
@@ -926,6 +946,8 @@ function drawCritter(c,t){
   else if(c.kind==='puff') drawPuff(c,t,p,g);
   else if(c.kind==='cloud') drawCloud(c,t,p,g);
   else if(c.kind==='santa') drawSanta(c,t,p,g);
+  else if(c.kind==='wenchang') drawWenchang(c,t,p,g);
+  else if(c.kind==='zongzi') drawZongzi(c,t,p,g);
   else if(c.kind==='frog') drawFrog(c,t,p,g);
   else if(c.kind==='pebble') drawPebble(c,t,p,g);
   else if(c.kind==='acorn') drawAcorn(c,t,p,g);
@@ -1068,6 +1090,254 @@ function drawPoinsettia(g,v,s,t,seed,rare){
     g.fillStyle='#f2cb45';g.beginPath();g.arc(0,0,.4*s*z,0,TAU);g.fill();
   }
   g.restore();
+}
+/* ---------- v2.4 一月限定（照 docs/january-preview.html 第 3 版）：狀元帽、文昌帝君、包中粽子、聰明蔥、小祝福 ---------- */
+const WEN_SAY=['會的都寫對，猜的也猜對','先看完題目再動筆','畫卡記得對題號','准考證帶了沒？','今天早點睡'], WEN_AFTER='考完了，辛苦了！去玩吧';   // 1/25 起說 WEN_AFTER
+const BLESS_SAY=['准考證蓋好章了，放心去考','平安符亮起來了，今天都會順順的','文昌筆打了一個勾，這題答對了'];
+let wenI=0;
+function guestShadow(p,rx){ctx.fillStyle=PAL.shadow;ctx.beginPath();ctx.ellipse(p.cx,p.cy+S*.4,rx*Math.max(.55,1-p.lift/(30*S)),rx*.32,0,0,TAU);ctx.fill()}
+// 狀元帽：原點在帽沿正中，r＝露露的半徑
+function scholarHat(r,t,seed,lift){
+  const bob=(reduceMotion?0:Math.sin(t*.0035+seed*9)*.07)-Math.min(.35,lift/(r*3));
+  for(const s of [-1,1]){   // 兩邊的帽翅，跳起來會往上翹
+    ctx.save();ctx.scale(s,1);ctx.translate(r*.62,-r*.14);ctx.rotate(bob);
+    ctx.fillStyle='#2b3242';ctx.strokeStyle='#d9ae4a';ctx.lineWidth=r*.055;
+    ctx.beginPath();ctx.moveTo(0,-r*.07);ctx.lineTo(r*.32,-r*.08);ctx.bezierCurveTo(r*.42,-r*.26,r*.98,-r*.28,r*.98,0);ctx.bezierCurveTo(r*.98,r*.22,r*.42,r*.2,r*.32,r*.07);ctx.lineTo(0,r*.07);ctx.closePath();ctx.fill();ctx.stroke();
+    ctx.restore();
+  }
+  const gr=ctx.createLinearGradient(-r*.6,-r,r*.6,0);gr.addColorStop(0,'#4a5469');gr.addColorStop(1,'#222836');
+  ctx.fillStyle=gr;
+  ctx.beginPath();ctx.moveTo(-r*.5,-r*.5);ctx.bezierCurveTo(-r*.52,-r*1.18,r*.52,-r*1.18,r*.5,-r*.5);ctx.closePath();ctx.fill();   // 後面高的一截
+  ctx.beginPath();ctx.moveTo(-r*.8,r*.08);ctx.bezierCurveTo(-r*.8,-r*.75,r*.8,-r*.75,r*.8,r*.08);ctx.quadraticCurveTo(0,r*.26,-r*.8,r*.08);ctx.fill();
+  ctx.strokeStyle='#d9ae4a';ctx.lineWidth=r*.09;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(-r*.76,r*.05);ctx.quadraticCurveTo(0,r*.23,r*.76,r*.05);ctx.stroke();
+  ctx.strokeStyle='rgba(217,174,74,.75)';ctx.lineWidth=r*.05;ctx.beginPath();ctx.moveTo(-r*.46,-r*.5);ctx.quadraticCurveTo(0,-r*.62,r*.46,-r*.5);ctx.stroke();
+  ctx.fillStyle='#f0dfae';ctx.beginPath();ctx.ellipse(0,-r*.17,r*.15,r*.12,0,0,TAU);ctx.fill();
+  ctx.fillStyle='#d8473e';for(let i=0;i<5;i++){const a=i/5*TAU;ctx.beginPath();ctx.arc(r*.5+Math.cos(a)*r*.13,-r*.42+Math.sin(a)*r*.13,r*.11,0,TAU);ctx.fill()}   // 狀元戴的紅花
+  ctx.fillStyle='#f3c645';ctx.beginPath();ctx.arc(r*.5,-r*.42,r*.08,0,TAU);ctx.fill();
+}
+// 「中」的筆順：每一筆是一串點，單位是字的大小
+const ZHONG=[[[-.45,-.3],[-.4,.16]],[[-.45,-.3],[.45,-.3],[.4,.16]],[[-.4,.13],[.4,.13]],[[0,-.65],[0,.7]]];
+const W_AT=300, W_MS=1300, W_END=2700;   // 點了以後：幾毫秒開始寫、寫多久、字什麼時候消失
+function strokeTo(k){   // 寫到 k（0～1）時，已經寫好的線，和筆尖現在的位置
+  const len=q=>q.slice(1).reduce((s,b,i)=>s+Math.hypot(b[0]-q[i][0],b[1]-q[i][1]),0);
+  const total=ZHONG.reduce((s,q)=>s+len(q),0); let left=total*clamp(k,0,1), tip=ZHONG[0][0]; const done=[];
+  for(const q of ZHONG){
+    if(left<=0) break;
+    const out=[q[0]]; tip=q[0];
+    for(let i=1;i<q.length&&left>0;i++){const a=q[i-1],b=q[i],d=Math.hypot(b[0]-a[0],b[1]-a[1]),f=Math.min(1,left/d);tip=[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f];out.push(tip);left-=d}
+    done.push(out);
+  }
+  return {done,tip};
+}
+function drawBrush(r,tipCol){   // 毛筆：原點是握筆的手，筆尖朝上
+  ctx.lineCap='round';ctx.strokeStyle='#8a5a34';ctx.lineWidth=r*.15;ctx.beginPath();ctx.moveTo(0,r*.4);ctx.lineTo(0,-r*.58);ctx.stroke();
+  ctx.strokeStyle='#d9ae4a';ctx.lineWidth=r*.17;ctx.beginPath();ctx.moveTo(0,-r*.55);ctx.lineTo(0,-r*.6);ctx.stroke();
+  ctx.fillStyle='#f6efe2';ctx.beginPath();ctx.moveTo(-r*.12,-r*.62);ctx.bezierCurveTo(-r*.24,-r*.85,-r*.06,-r*.98,0,-r*1.16);ctx.bezierCurveTo(r*.06,-r*.98,r*.24,-r*.85,r*.12,-r*.62);ctx.closePath();ctx.fill();
+  ctx.fillStyle=tipCol;ctx.beginPath();ctx.moveTo(-r*.13,-r*.88);ctx.quadraticCurveTo(0,-r*.8,r*.13,-r*.88);ctx.quadraticCurveTo(r*.04,-r*1,0,-r*1.16);ctx.quadraticCurveTo(-r*.04,-r*1,-r*.13,-r*.88);ctx.fill();
+}
+function drawWenchang(c,t,p,g){
+  const r=CR.wenchang*S*g, X=p.cx, Y=p.cy-p.lift; guestShadow(p,r*1.15);
+  const walking=!reduceMotion&&t-(c.moving||-1e9)<150, breathe=reduceMotion?0:Math.sin(t*.0024+c.seed*9)*.025;
+  const wt=t-c.write, writing=wt>=W_AT&&wt<W_AT+W_MS, zx=1.95*r, zy=-2.15*r, zs=1.25*r;
+  const st=wt>=W_AT&&wt<W_END?strokeTo(reduceMotion?1:(wt-W_AT)/W_MS):null;
+  ctx.save();ctx.translate(X,Y);ctx.rotate(walking?Math.sin(t*.011+c.seed*5)*.07:0);ctx.scale((1-p.sq*.7-breathe*.5)*c.face,1+p.sq+breathe);
+  const rx=r*1.0, ry=r*1.0, cy=-ry;
+  // 靴子
+  ctx.fillStyle='#2c3a44';for(const s of [-1,1]){const k=walking?Math.sin(t*.018+(s>0?Math.PI:0))*r*.06:0;ctx.beginPath();ctx.ellipse(s*r*.42,-r*.05-Math.max(0,k),r*.33,r*.17,0,0,TAU);ctx.fill()}
+  // 紅袍
+  const gr=ctx.createRadialGradient(-rx*.35,cy-ry*.4,r*.1,0,cy,rx*1.1);gr.addColorStop(0,'#ea6a58');gr.addColorStop(.55,'#cf3f39');gr.addColorStop(1,'#a32a2d');
+  ctx.fillStyle=gr;ctx.beginPath();ctx.ellipse(0,cy,rx,ry,0,0,TAU);ctx.fill();
+  ctx.save();ctx.beginPath();ctx.ellipse(0,cy,rx,ry,0,0,TAU);ctx.clip();
+  ctx.fillStyle='#e0b04a';ctx.fillRect(-rx,-r*.2,rx*2,r*.08);   // 下擺金邊
+  ctx.fillStyle='#24413f';ctx.fillRect(-rx*1.1,cy+ry*.42,rx*2.2,ry*.17);   // 腰帶，胸前不放別的，讓臉當主角
+  ctx.fillStyle='#f1d27a';ctx.fillRect(-r*.16,cy+ry*.4,r*.32,ry*.21);
+  ctx.restore();
+  // 拿書的手
+  ctx.save();ctx.translate(-rx*1.08,cy+ry*.3);ctx.rotate(-.1+(reduceMotion?0:Math.sin(t*.002+c.seed)*.04));
+  ctx.strokeStyle='#b9332f';ctx.lineWidth=r*.42;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(r*.36,-r*.12);ctx.lineTo(r*.06,r*.06);ctx.stroke();
+  ctx.fillStyle='#fbf4e2';ctx.beginPath();ctx.moveTo(-r*.46,-r*.55);ctx.quadraticCurveTo(-r*.2,-r*.6,0,-r*.46);ctx.quadraticCurveTo(r*.2,-r*.6,r*.42,-r*.55);ctx.lineTo(r*.42,-r*.3);ctx.lineTo(-r*.46,-r*.3);ctx.closePath();ctx.fill();   // 從上面露出來的書頁
+  for(const [d,col] of [[-1,'#3a6d9f'],[1,'#2f5d8c']]){ctx.fillStyle=col;ctx.beginPath();ctx.moveTo(0,-r*.38);ctx.lineTo(d*r*.5,-r*.49);ctx.lineTo(d*r*.5,r*.06);ctx.lineTo(0,r*.17);ctx.closePath();ctx.fill()}   // 封面、封底
+  ctx.strokeStyle='#23486f';ctx.lineWidth=r*.1;ctx.lineCap='butt';ctx.beginPath();ctx.moveTo(0,-r*.39);ctx.lineTo(0,r*.18);ctx.stroke();ctx.lineCap='round';   // 書背
+  ctx.fillStyle='#fbf4e2';ctx.beginPath();ctx.moveTo(-r*.4,-r*.37);ctx.lineTo(-r*.24,-r*.335);ctx.lineTo(-r*.24,-r*.03);ctx.lineTo(-r*.4,-r*.065);ctx.closePath();ctx.fill();   // 書名籤
+  ctx.fillStyle='#f7d2b8';ctx.beginPath();ctx.arc(0,r*.12,r*.15,0,TAU);ctx.fill();
+  ctx.restore();
+  // 拿筆的手：平常放在旁邊，寫字的時候跟著筆尖跑
+  let hx=rx*1.12, hy=cy+ry*.3-(happy(c,t)&&!reduceMotion?Math.abs(Math.sin(t*.012))*r*.14:0), ang=.42;
+  if(st&&!reduceMotion){
+    const back=clamp((wt-W_AT-W_MS)/300,0,1), up=clamp((wt-W_AT)/140,0,1)*(1-back);
+    ang=.42-.34*up; const tx=zx+c.face*st.tip[0]*zs, ty=zy+st.tip[1]*zs, L=1.16*r;
+    hx+=(tx-Math.sin(ang)*L-hx)*up; hy+=(ty+Math.cos(ang)*L-hy)*up;
+  }
+  ctx.lineCap='round';ctx.strokeStyle='#b9332f';ctx.lineWidth=r*.36;ctx.beginPath();ctx.moveTo(rx*.66,cy-ry*.02);ctx.lineTo(hx-(hx-rx*.66)*.3,hy-(hy-cy)*.3);ctx.stroke();
+  ctx.strokeStyle='#e0b04a';ctx.lineWidth=r*.34;ctx.beginPath();ctx.moveTo(hx-(hx-rx*.66)*.24,hy-(hy-cy)*.24);ctx.lineTo(hx-(hx-rx*.66)*.16,hy-(hy-cy)*.16);ctx.stroke();
+  ctx.save();ctx.translate(hx,hy);ctx.rotate(ang);drawBrush(r,writing?'#e0a72e':'#2b2b30');ctx.restore();
+  ctx.fillStyle='#f7d2b8';ctx.beginPath();ctx.arc(hx,hy,r*.17,0,TAU);ctx.fill();
+  // 臉（不跟著左右翻，免得高光跑掉）
+  ctx.scale(c.face,1);
+  const fy=cy-ry*.3, lk=lookAt(X,Y,r);
+  ctx.strokeStyle='#e0b04a';ctx.lineWidth=r*.08;ctx.beginPath();ctx.ellipse(0,fy,rx*.82,ry*.63,0,Math.PI*.16,Math.PI*.84);ctx.stroke();   // 領口一條金邊
+  ctx.fillStyle='#2b2a30';ctx.beginPath();ctx.ellipse(0,fy-ry*.1,rx*.79,ry*.46,0,0,TAU);ctx.fill();   // 鬢角
+  for(const s of [-1,1]){ctx.fillStyle='#f3c6aa';ctx.beginPath();ctx.ellipse(s*rx*.78,fy+ry*.04,r*.1,r*.13,0,0,TAU);ctx.fill()}
+  ctx.fillStyle='#fbdcc4';ctx.beginPath();ctx.ellipse(0,fy,rx*.75,ry*.55,0,0,TAU);ctx.fill();
+  const bs=reduceMotion?0:Math.sin(t*.003+c.seed*6)*r*.03+(walking?Math.sin(t*.011)*r*.04:0);   // 鬍子跟著走路晃
+  ctx.fillStyle='#2b2a30';ctx.beginPath();ctx.moveTo(0,fy+ry*.41);ctx.bezierCurveTo(r*.17,fy+ry*.43,r*.19,fy+ry*.62,bs,fy+ry*.76);ctx.bezierCurveTo(-r*.19,fy+ry*.62,-r*.17,fy+ry*.43,0,fy+ry*.41);ctx.fill();   // 下巴一小撮水滴
+  ctx.lineCap='round';
+  if(happy(c,t)){ctx.fillStyle='#a8352f';ctx.beginPath();ctx.moveTo(lk*.5-r*.12,fy+ry*.23);ctx.lineTo(lk*.5+r*.12,fy+ry*.23);ctx.quadraticCurveTo(lk*.5+r*.1,fy+ry*.38,lk*.5,fy+ry*.38);ctx.quadraticCurveTo(lk*.5-r*.1,fy+ry*.38,lk*.5-r*.12,fy+ry*.23);ctx.fill()}
+  else{ctx.strokeStyle='#a8352f';ctx.lineWidth=r*.06;ctx.beginPath();ctx.arc(lk*.5,fy+ry*.21,r*.12,Math.PI*.12,Math.PI*.88);ctx.stroke()}
+  ctx.strokeStyle='#2b2a30';ctx.lineWidth=r*.055;   // 細細的八字鬍，尾巴往上翹
+  for(const s of [-1,1]){ctx.beginPath();ctx.moveTo(lk*.5+s*r*.05,fy+ry*.17);ctx.bezierCurveTo(s*r*.15,fy+ry*.17,s*r*.22,fy+ry*.33,s*r*.36,fy+ry*.24+bs*.4);ctx.stroke()}
+  ctx.lineWidth=r*.05;for(const s of [-1,1]){ctx.beginPath();ctx.moveTo(s*r*.24+lk*.5,fy-ry*.235);ctx.quadraticCurveTo(s*r*.31+lk*.5,fy-ry*.275,s*r*.38+lk*.5,fy-ry*.235);ctx.stroke()}
+  eyes(c,t,r*.31,fy-ry*.01,r*.155,lk,true); cheeks(r*.54,fy+ry*.17,r*.13);
+  ctx.fillStyle='#ee9d86';ctx.beginPath();ctx.arc(lk*.5,fy+ry*.11,r*.055,0,TAU);ctx.fill();
+  // 官帽：矮矮圓圓的，貼著頭頂
+  ctx.translate(0,fy-ry*.34);
+  const bob=(reduceMotion?0:Math.sin(t*.003+c.seed*7)*.05+(walking?Math.sin(t*.022)*.07:0))-Math.min(.3,p.lift/(r*3));
+  for(const s of [-1,1]){ctx.save();ctx.scale(s,1);ctx.translate(r*.66,-r*.05);ctx.rotate(bob);
+    ctx.fillStyle='#e0b04a';ctx.beginPath();ctx.moveTo(-r*.05,-r*.09);ctx.bezierCurveTo(r*.2,-r*.1,r*.26,-r*.24,r*.5,-r*.23);ctx.bezierCurveTo(r*.82,-r*.22,r*.82,r*.2,r*.5,r*.19);ctx.bezierCurveTo(r*.26,r*.18,r*.2,r*.08,-r*.05,r*.09);ctx.closePath();ctx.fill();
+    ctx.fillStyle='#2a4250';ctx.beginPath();ctx.ellipse(r*.46,-r*.02,r*.2,r*.125,0,0,TAU);ctx.fill();ctx.restore()}
+  const hg=ctx.createLinearGradient(-r*.5,-r*.8,r*.5,0);hg.addColorStop(0,'#46606f');hg.addColorStop(1,'#1f303b');ctx.fillStyle=hg;
+  ctx.beginPath();ctx.moveTo(-r*.52,-r*.38);ctx.bezierCurveTo(-r*.56,-r*.91,r*.56,-r*.91,r*.52,-r*.38);ctx.closePath();ctx.fill();
+  ctx.beginPath();ctx.moveTo(-r*.76,r*.08);ctx.bezierCurveTo(-r*.78,-r*.67,r*.78,-r*.67,r*.76,r*.08);ctx.quadraticCurveTo(0,-r*.1,-r*.76,r*.08);ctx.fill();
+  ctx.strokeStyle='rgba(224,176,74,.8)';ctx.lineWidth=r*.05;ctx.beginPath();ctx.moveTo(-r*.46,-r*.39);ctx.quadraticCurveTo(0,-r*.53,r*.46,-r*.39);ctx.stroke();
+  ctx.strokeStyle='#e0b04a';ctx.lineWidth=r*.15;ctx.beginPath();ctx.moveTo(-r*.72,r*.06);ctx.quadraticCurveTo(0,-r*.12,r*.72,r*.06);ctx.stroke();
+  ctx.fillStyle='#e0b04a';ctx.beginPath();ctx.ellipse(0,-r*.09,r*.17,r*.14,0,0,TAU);ctx.fill();ctx.fillStyle='#3d9c8f';ctx.beginPath();ctx.ellipse(0,-r*.09,r*.1,r*.08,0,0,TAU);ctx.fill();
+  ctx.restore();
+  if(st){   // 空中的「中」：寫完發亮，往上飄走
+    const k=clamp((wt-W_AT-W_MS)/(W_END-W_AT-W_MS),0,1), b=ctx.globalAlpha;
+    ctx.save();ctx.translate(X+c.face*zx,Y+zy-(reduceMotion?0:k*k*r*.7));const z=1+(reduceMotion?0:Math.sin(Math.min(1,k*3)*Math.PI)*.18);ctx.scale(z,z);
+    ctx.globalAlpha=b*(k<.6?1:(1-k)/.4);ctx.lineCap=ctx.lineJoin='round';
+    for(const [col,lw] of [['#7a2320',.4],['#ffd75e',.2]]){ctx.strokeStyle=col;ctx.lineWidth=r*lw;for(const q of st.done){ctx.beginPath();q.forEach((a,i)=>ctx[i?'lineTo':'moveTo'](a[0]*zs,a[1]*zs));ctx.stroke()}}
+    ctx.restore();
+  }
+}
+
+function wenWrite(c,t){   // 點帝君：寫「中」、掉一個小祝福、說一句話
+  c.write=t;c.tgt=null;c.t0=t;c.wait=W_END;
+  if(!c.hop&&!reduceMotion) startHop(c,c.x,c.y,t,380,6);
+  c.face=c.x<.5?1:-1;   // 往寬的那邊寫，字才不會跑出土地
+  if(gifts.length<6) gifts.push({x:giftSpot(c),y:clamp(c.y+3*S/H,.1,.97),t0:t+W_AT+(reduceMotion?0:W_MS)+250,b:Math.floor(Math.random()*3)});
+  emit('message','文昌帝君：「'+(january()&&today().getDate()<25?WEN_SAY[wenI++%WEN_SAY.length]:WEN_AFTER)+'」');
+}
+function drawZongzi(c,t,p,g){
+  const r=CR.zongzi*S*g, X=p.cx, Y=p.cy-p.lift; guestShadow(p,r*1.05);
+  const idle=reduceMotion?0:Math.sin(t*.0032+c.seed*12)*.025, wave=happy(c,t)&&!reduceMotion?Math.sin(t*.022)*.35:0;
+  ctx.save();ctx.translate(X,Y);ctx.scale((1-(p.sq+idle)*.6)*c.face,1+p.sq+idle);
+  ctx.fillStyle='#e3c795';for(const s of [-1,1]){ctx.beginPath();ctx.ellipse(s*r*.36,-r*.02,r*.21,r*.13,0,0,TAU);ctx.fill()}
+  // 頭帶的兩條尾巴
+  ctx.fillStyle='#c5332f';for(const [a,l] of [[-.55,.62],[.05,.55]]){ctx.save();ctx.translate(-r*.52,-r*1.5);ctx.rotate(a+(reduceMotion?0:Math.sin(t*.005+a*4+c.seed*5)*.16)-p.lift/(r*4));ctx.beginPath();ctx.moveTo(0,-r*.05);ctx.lineTo(-r*l,-r*.17);ctx.lineTo(-r*l*.82,0);ctx.lineTo(-r*l,r*.15);ctx.lineTo(0,r*.07);ctx.closePath();ctx.fill();ctx.restore()}
+  // 小手
+  ctx.strokeStyle='#e3c795';ctx.lineWidth=r*.17;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(-r*.85,-r*.72);ctx.lineTo(-r*1.12,-r*(.86+Math.max(0,wave)));ctx.stroke();
+  ctx.save();ctx.translate(r*.88,-r*.7);ctx.rotate(wave*.8);ctx.beginPath();ctx.moveTo(-r*.05,0);ctx.lineTo(r*.24,-r*.12);ctx.stroke();
+  ctx.translate(r*.27,-r*.14);ctx.rotate(.14);   // 鉛筆
+  ctx.fillStyle='#e98fa0';ctx.fillRect(-r*.1,r*.27,r*.2,r*.13);ctx.fillStyle='#b9bcc2';ctx.fillRect(-r*.1,r*.2,r*.2,r*.08);
+  ctx.fillStyle='#f0b93a';ctx.fillRect(-r*.1,-r*.52,r*.2,r*.73);ctx.fillStyle='rgba(160,100,10,.35)';ctx.fillRect(r*.03,-r*.52,r*.07,r*.73);
+  ctx.fillStyle='#f3dcb4';ctx.beginPath();ctx.moveTo(-r*.1,-r*.52);ctx.lineTo(0,-r*.82);ctx.lineTo(r*.1,-r*.52);ctx.fill();
+  ctx.fillStyle='#2b2b30';ctx.beginPath();ctx.moveTo(-r*.04,-r*.7);ctx.lineTo(0,-r*.82);ctx.lineTo(r*.04,-r*.7);ctx.fill();
+  ctx.fillStyle='#e3c795';ctx.beginPath();ctx.arc(-r*.03,0,r*.12,0,TAU);ctx.fill();ctx.restore();
+  // 圓角三角形的米糰
+  const body=()=>{ctx.beginPath();ctx.moveTo(0,-r*2.08);ctx.bezierCurveTo(r*.34,-r*2.08,r*.52,-r*1.62,r*.86,-r*1.02);ctx.bezierCurveTo(r*1.24,-r*.4,r*1.16,-r*.03,r*.62,-r*.03);ctx.lineTo(-r*.62,-r*.03);ctx.bezierCurveTo(-r*1.16,-r*.03,-r*1.24,-r*.4,-r*.86,-r*1.02);ctx.bezierCurveTo(-r*.52,-r*1.62,-r*.34,-r*2.08,0,-r*2.08);ctx.closePath()};
+  const gr=ctx.createRadialGradient(-r*.3,-r*1.6,r*.1,0,-r*1,r*1.4);gr.addColorStop(0,'#fff3d6');gr.addColorStop(.6,'#f0dbac');gr.addColorStop(1,'#d9b97d');
+  ctx.fillStyle=gr;body();ctx.fill();
+  ctx.save();body();ctx.clip();
+  ctx.fillStyle='rgba(190,140,75,.4)';for(const [x,y] of [[-.52,-1.12],[.6,-1.08],[.1,-1.92],[-.12,-1.82]]){ctx.beginPath();ctx.ellipse(x*r,y*r,r*.07,r*.045,.5,0,TAU);ctx.fill()}
+  // 兩片粽葉交疊
+  const leaf=(s,col,edge)=>{ctx.save();ctx.scale(s,1);ctx.fillStyle=col;ctx.strokeStyle=edge;ctx.lineWidth=r*.055;ctx.beginPath();ctx.moveTo(-r*1.4,-r*1.28);ctx.quadraticCurveTo(-r*.55,-r*.62,r*.3,-r*.4);ctx.quadraticCurveTo(r*.75,-r*.22,r*1.1,r*.2);ctx.lineTo(-r*1.4,r*.2);ctx.closePath();ctx.fill();ctx.stroke();
+    ctx.globalAlpha*=.55;ctx.lineWidth=r*.035;for(const d of [.2,.38,.56]){ctx.beginPath();ctx.moveTo(-r*1.4,-r*(1.28-d*1.2));ctx.quadraticCurveTo(-r*.55,-r*(.62-d*.9),r*.25,-r*(.4-d*.8));ctx.stroke()}ctx.restore()};
+  leaf(-1,'#5f8f45','#41692f');leaf(1,'#74a553','#4a7535');
+  // 紅頭帶
+  ctx.fillStyle='#d8403a';ctx.beginPath();ctx.moveTo(-r,-r*1.62);ctx.quadraticCurveTo(0,-r*1.82,r,-r*1.62);ctx.lineTo(r,-r*1.2);ctx.quadraticCurveTo(0,-r*1.4,-r,-r*1.2);ctx.closePath();ctx.fill();
+  ctx.restore();
+  ctx.scale(c.face,1);
+  const fs=r*.36; if(fs*DPR>=6){ctx.fillStyle='#fff';ctx.font='900 '+fs+'px "Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('包中',0,-r*1.51);ctx.textAlign='start';ctx.textBaseline='alphabetic'}
+  const lk=lookAt(X,Y,r); eyes(c,t,r*.28,-r*1.05,r*.135,lk,true); cheeks(r*.5,-r*.86,r*.13);
+  if(happy(c,t)){ctx.fillStyle='#a8352f';ctx.beginPath();ctx.moveTo(lk-r*.15,-r*.88);ctx.lineTo(lk+r*.15,-r*.88);ctx.quadraticCurveTo(lk+r*.12,-r*.64,lk,-r*.64);ctx.quadraticCurveTo(lk-r*.12,-r*.64,lk-r*.15,-r*.88);ctx.fill()}
+  else{ctx.strokeStyle='#2a2a2a';ctx.lineWidth=r*.075;ctx.lineCap='round';ctx.beginPath();ctx.arc(lk,-r*.9,r*.11,Math.PI*.15,Math.PI*.85);ctx.stroke()}
+  ctx.restore();
+}
+
+// 聰明蔥（drawNewPlant 的格式：腳在原點，v＝1～3，s＝單位長度）
+function drawScallion(g,v,s,t,seed){   // 沒有稀有版
+  const n=v<1.5?1:3, up=clamp((v-1)/2,0,1), tie=clamp((v-2.4)/.6,0,1);
+  g.fillStyle=PAL.shadow;g.beginPath();g.ellipse(0,0,s*(2+4*up),s*(.8+.9*up),0,0,TAU);g.fill();
+  for(const i of (n===1?[0]:[1,2,0])){   // 兩旁的先畫，中間那根在前面
+    const side=i===0?0:i===1?-1:1, bx=side*3.1*s*(.5+.5*up), by=i?-s*.5:0, wh=s*(1.6+6.6*up)*(i?.9:1), w=s*(.8+.95*up)*(i?.92:1);
+    const sw=reduceMotion?0:Math.sin(t*.0014+seed*9+i)*s*.7;
+    g.lineCap='round';
+    for(let k=0;k<(up<.3?2:3);k++){   // 蔥葉：一根一根的管子
+      const a=(k-(up<.3?.5:1))*.34+side*.2+(hash(seed,i*5+k)-.5)*.1, L=s*(4.5+9.5*up)*(k===1?1.12:.92), x1=bx+Math.sin(a)*L+sw, y1=by-wh*.85-Math.cos(a)*L;
+      g.strokeStyle=['#4f8f3f','#6bab4a','#3f7a37'][(k+i)%3];g.lineWidth=s*(1+.75*up);
+      g.beginPath();g.moveTo(bx,by-wh*.8);g.quadraticCurveTo(bx+Math.sin(a)*L*.25,by-wh*.85-L*.5,x1,y1);g.stroke();
+    }
+    g.strokeStyle='rgba(238,226,196,.95)';g.lineWidth=s*.3;for(const d of [-1,-.35,.35,1]){g.beginPath();g.moveTo(bx+d*w*.5,by-s*.2);g.lineTo(bx+d*w*.95,by+s*(.75-Math.abs(d)*.25));g.stroke()}   // 小鬚根
+    const gr=g.createLinearGradient(0,by,0,by-wh);gr.addColorStop(0,'#fffdf4');gr.addColorStop(.6,'#f3f6e2');gr.addColorStop(1,'#8fbe62');
+    g.fillStyle=gr;g.beginPath();g.moveTo(bx-w*.62,by-wh);g.bezierCurveTo(bx-w*.62,by-wh*.55,bx-w*1.25,by-wh*.5,bx-w*1.1,by-wh*.18);g.quadraticCurveTo(bx-w*.8,by+s*.15,bx,by+s*.15);g.quadraticCurveTo(bx+w*.8,by+s*.15,bx+w*1.1,by-wh*.18);g.bezierCurveTo(bx+w*1.25,by-wh*.5,bx+w*.62,by-wh*.55,bx+w*.62,by-wh);g.closePath();g.fill();
+    g.strokeStyle='rgba(110,130,80,.4)';g.lineWidth=s*.2;g.stroke();
+    if(v>=1.8){   // 臉：第二階段還在睡，第三階段醒來
+      const ey=by-wh*.33, awake=v>2.7&&(reduceMotion||(t*.00025+hash(seed,i+3))%1>.035);
+      for(const d of [-1,1]){const ex=bx+d*w*.42;
+        if(awake){g.fillStyle='#262626';g.beginPath();g.ellipse(ex,ey,s*.25,s*.32,0,0,TAU);g.fill();g.fillStyle='#fff';g.beginPath();g.arc(ex-s*.07,ey-s*.11,s*.1,0,TAU);g.fill()}
+        else{g.strokeStyle='#2a2a2a';g.lineWidth=s*.17;g.beginPath();g.arc(ex,ey-s*.1,s*.26,Math.PI*.2,Math.PI*.8);g.stroke()}
+        g.fillStyle='rgba(255,130,150,.45)';g.beginPath();g.ellipse(bx+d*w*.72,ey+s*.45,s*.28,s*.17,0,0,TAU);g.fill()}
+      g.strokeStyle='#2a2a2a';g.lineWidth=s*.16;g.beginPath();g.arc(bx,ey+s*.3,s*.2,Math.PI*.15,Math.PI*.85);g.stroke();
+    }
+  }
+  if(tie>0){   // 紅繩和蝴蝶結
+    const y=-7.1*s, w=4.6*s*tie; g.strokeStyle='#d8403a';g.lineWidth=s*.95;g.lineCap='round';g.beginPath();g.moveTo(-w,y);g.quadraticCurveTo(0,y+s*.9,w,y);g.stroke();
+    g.save();g.translate(w*.75,y+s*.2);g.scale(tie,tie);g.lineWidth=s*.6;
+    for(const d of [-1,1]){g.beginPath();g.ellipse(d*s*1.25,-s*.55,s*1.1,s*.65,d*-.45,0,TAU);g.stroke();g.beginPath();g.moveTo(0,0);g.lineTo(d*s*.9,s*2);g.stroke()}
+    g.fillStyle='#b52f2b';g.beginPath();g.arc(0,0,s*.55,0,TAU);g.fill();g.restore();
+  }
+}
+
+// 小祝福
+const CHECK=[[-.55,.02],[-.15,.45],[.65,-.6]];
+function blessArt(k,b){   // 原點在底部正中，b 是大小
+  if(k===0){
+    ctx.save();ctx.rotate(-.08);ctx.fillStyle='rgba(60,50,40,.25)';ctx.fillRect(-b*1.42,-b*2.02,b*2.94,b*2.06);
+    ctx.fillStyle='#fffdf6';ctx.fillRect(-b*1.5,-b*2.1,b*3,b*2.05);ctx.fillStyle='#3f78ad';ctx.fillRect(-b*1.5,-b*2.1,b*3,b*.5);
+    ctx.fillStyle='#d5e6f2';ctx.fillRect(-b*1.25,-b*1.4,b*.95,b*1.12);ctx.fillStyle='#8a5e3a';ctx.beginPath();ctx.arc(-b*.775,-b*.98,b*.27,0,TAU);ctx.fill();ctx.fillStyle='#f7d2b8';ctx.beginPath();ctx.arc(-b*.775,-b*.9,b*.21,0,TAU);ctx.fill();ctx.fillStyle='#d8473e';ctx.beginPath();ctx.ellipse(-b*.775,-b*.28,b*.36,b*.34,0,Math.PI,TAU);ctx.fill();
+    ctx.fillStyle='#9aa3a8';for(const [y,l] of [[-1.3,1.35],[-.95,1.05],[-.6,1.25]])ctx.fillRect(-b*.08,b*y,b*l,b*.17);
+    if(b*.38*DPR>=7){ctx.fillStyle='#fff';ctx.font='700 '+b*.38+'px "Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('准考證',0,-b*1.84);ctx.textAlign='start';ctx.textBaseline='alphabetic'}
+    ctx.restore();
+  }else if(k===1){
+    ctx.strokeStyle='#e0b04a';ctx.lineWidth=b*.17;ctx.lineCap='round';for(const s of [-1,1]){ctx.beginPath();ctx.ellipse(s*b*.36,-b*2.62,b*.36,b*.24,s*-.5,0,TAU);ctx.stroke()}
+    ctx.fillStyle='#d8403a';ctx.beginPath();ctx.moveTo(-b*.95,0);ctx.lineTo(-b*.95,-b*1.75);ctx.lineTo(-b*.5,-b*2.35);ctx.lineTo(b*.5,-b*2.35);ctx.lineTo(b*.95,-b*1.75);ctx.lineTo(b*.95,0);ctx.closePath();ctx.fill();
+    ctx.fillStyle='#e0b04a';ctx.fillRect(-b*.95,-b*.25,b*1.9,b*.13);ctx.beginPath();ctx.arc(0,-b*2.2,b*.17,0,TAU);ctx.fill();
+    ctx.fillStyle='#fff4d9';ctx.fillRect(-b*.45,-b*1.78,b*.9,b*1.36);
+    ctx.strokeStyle='#a82b28';ctx.lineWidth=b*.13;for(const q of ZHONG){ctx.beginPath();q.forEach((a,i)=>ctx[i?'lineTo':'moveTo'](a[0]*b*.66,-b*1.1+a[1]*b*.8));ctx.stroke()}
+  }else{
+    ctx.save();ctx.translate(0,-b*1.32);ctx.rotate(.5);drawBrush(b*1.7,'#4a86c2');
+    ctx.strokeStyle='#d8403a';ctx.lineWidth=b*.17;for(const s of [-1,1]){ctx.beginPath();ctx.ellipse(s*b*.4,b*.42,b*.36,b*.2,s*-.4,0,TAU);ctx.stroke()}ctx.fillStyle='#d8403a';ctx.beginPath();ctx.arc(0,b*.45,b*.19,0,TAU);ctx.fill();
+    ctx.restore();
+  }
+}
+// 點了以後的反應，q＝點下去過了幾毫秒（沒點是 -1）：准考證翻面蓋章、平安符搖一搖發光、文昌筆飛起來打勾
+function blessTap(k,b,q){
+  if(q<0){blessArt(k,b);return}
+  if(reduceMotion) q=1500;
+  const up=easeBack(q/350), a=ctx.globalAlpha*clamp((TAP_MS-q)/350,0,1);
+  ctx.save();ctx.globalAlpha=a;ctx.translate(0,-b*.7*up);ctx.scale(1+.6*up,1+.6*up);
+  if(k===0){
+    const f=Math.cos(Math.PI*clamp((q-250)/400,0,1));
+    ctx.scale(Math.max(.03,Math.abs(f)),1);
+    if(f>0) blessArt(0,b);
+    else{
+      ctx.rotate(-.08);ctx.fillStyle='#fffdf6';ctx.fillRect(-b*1.5,-b*2.1,b*3,b*2.05);ctx.strokeStyle='#3f78ad';ctx.lineWidth=b*.12;ctx.strokeRect(-b*1.36,-b*1.96,b*2.72,b*1.77);
+      const m=clamp((q-800)/160,0,1);
+      if(m>0){ctx.translate(0,-b*1.07);ctx.rotate(-.12);ctx.scale(2.2-1.2*m,2.2-1.2*m);ctx.globalAlpha=a*m;ctx.strokeStyle='#d0312c';ctx.lineCap=ctx.lineJoin='round';ctx.lineWidth=b*.13;ctx.beginPath();ctx.arc(0,0,b*.76,0,TAU);ctx.stroke();ctx.lineWidth=b*.17;for(const s of ZHONG){ctx.beginPath();s.forEach((c,i)=>ctx[i?'lineTo':'moveTo'](c[0]*b*.8,c[1]*b*.72));ctx.stroke()}}
+    }
+  }else if(k===1){
+    const g=clamp((q-200)/400,0,1);
+    ctx.save();ctx.translate(0,-b*1.25);ctx.rotate(reduceMotion?0:q*.0009);ctx.fillStyle='#ffd75e';ctx.globalAlpha=a*g*.85;
+    for(let i=0;i<10;i++){ctx.rotate(TAU/10);const L=b*(i%2?2.1:2.6)*g;ctx.beginPath();ctx.moveTo(-b*.2,-b*.8);ctx.lineTo(0,-L);ctx.lineTo(b*.2,-b*.8);ctx.fill()}ctx.restore();
+    ctx.translate(0,-b*2.6);ctx.rotate(reduceMotion?0:Math.sin(q*.013)*.38*clamp(1-q/1900,0,1));ctx.translate(0,b*2.6);blessArt(1,b);
+  }else{
+    const len=[.587,1.32], k2=clamp((q-350)/650,0,1)*(len[0]+len[1]), z=b*1.25, on=clamp(q/350,0,1);
+    const i=k2<len[0]?0:1, f=i?(k2-len[0])/len[1]:k2/len[0], A=CHECK[i], B=CHECK[i+1], tip=[(A[0]+(B[0]-A[0])*f)*z,(A[1]+(B[1]-A[1])*f)*z-b*1.7];
+    if(q>350){ctx.lineCap=ctx.lineJoin='round';for(const [col,w] of [['#7a2320',.62],['#ffd75e',.34]]){ctx.strokeStyle=col;ctx.lineWidth=b*w;ctx.beginPath();ctx.moveTo(CHECK[0][0]*z,CHECK[0][1]*z-b*1.7);if(i)ctx.lineTo(CHECK[1][0]*z,CHECK[1][1]*z-b*1.7);ctx.lineTo(tip[0],tip[1]);ctx.stroke()}}
+    ctx.globalAlpha=a*clamp((1500-q)/300,0,1);ctx.translate((tip[0]-b*.945)*on,(tip[1]+b*3.05)*on);if(!reduceMotion)blessArt(2,b);   // 打完勾，筆先淡掉
+  }
+  ctx.restore();
 }
 /* ---------- v1.3 居民的畫法（照 docs/new-guide-candidates.html，降過彩度） ---------- */
 function smile(y,r,big){ctx.strokeStyle='#2a2a2a';ctx.lineWidth=r*.09;ctx.lineCap='round';ctx.beginPath();ctx.arc(0,y,big?r*.16:r*.09,Math.PI*.15,Math.PI*.85);ctx.stroke()}
@@ -1315,6 +1585,9 @@ function drawSparks(t){
       ctx.font='700 '+Math.round(6*S)+'px sans-serif';ctx.textAlign='center';
       ctx.fillText(s.text,s.x+Math.sin(k*5)*2*S,s.y-k*16*S);ctx.textAlign='start';continue;
     }
+    if(s.star){   // v2.4 點禮物的小星星
+      ctx.save();ctx.translate(s.x,s.y-k*10*S);ctx.rotate(k*3);ctx.beginPath();for(let j=0;j<8;j++){const q=(j%2?.35:.85)*r;ctx.lineTo(Math.cos(j/8*TAU)*q,Math.sin(j/8*TAU)*q)}ctx.fill();ctx.restore();continue;
+    }
     ctx.beginPath();ctx.moveTo(X,Y+r*.9);
     ctx.bezierCurveTo(X-r*1.3,Y-r*.1,X-r*.6,Y-r*1.2,X,Y-r*.45);
     ctx.bezierCurveTo(X+r*.6,Y-r*1.2,X+r*1.3,Y-r*.1,X,Y+r*.9);ctx.fill();
@@ -1332,7 +1605,8 @@ function critterHit(x,y){
   return best&&bd<Math.max(16*S,CR[best.kind]*S*1.8)?best:null;
 }
 function poke(c){
-  const t=now();c.poke=t;c.wakeT=t;
+  const t=now(); if(c.kind==='wenchang'&&t-c.write<W_END) return;   // 字寫到一半不重來
+  c.poke=t;c.wakeT=t;
   const p=critterPos(c,t), r=CR[c.kind]*S;
   if(c.kind==='cap'){c.state='sink';c.st0=t;c.e0=c.e;c.hop=null}
   else if(c.kind==='bee') c.loop=t;
@@ -1344,8 +1618,9 @@ function poke(c){
   else if(c.kind==='acorn'){c.t0=t;c.wait=Math.max(c.wait,900)}   // 掀帽子（畫的時候看 c.poke）
   else if(c.kind==='leaf'){c.spin=t;if(c.lst==='sit'&&!reduceMotion)leafRise(c,t)}
   else if(c.kind==='santa'){c.hoho=t;if(!c.hop&&!reduceMotion){startHop(c,c.x,c.y,t,380,8);c.t0=t;c.wait=1100}
-    if(gifts.length<6) gifts.push({x:clamp(c.x+c.face*r*1.9/W,.03,.97),y:c.y+1.5*S/H,t0:t+250,col:Math.floor(Math.random()*4)})}
-  else if(!c.hop&&!reduceMotion){startHop(c,c.x,c.y,t,440,15);c.t0=t;c.wait=1100}
+    if(gifts.length<6) gifts.push({x:giftSpot(c),y:c.y+1.5*S/H,t0:t+250,col:Math.floor(Math.random()*4)})}
+  else if(c.kind==='wenchang') wenWrite(c,t);
+  else if(!c.hop&&!reduceMotion){startHop(c,c.x,c.y,t,c.kind==='zongzi'?380:440,c.kind==='zongzi'?10:15);c.t0=t;c.wait=1100}
   sparks.push({x:p.cx,y:AIR[c.kind]?p.cy-p.lift-r*1.6:p.cy-r*2.6,t0:t,c:'#f08aa2'});
 }
 function critterCheer(){
@@ -1360,14 +1635,15 @@ function critterCheer(){
     if(c.kind==='pebble'){c.awake=t;c.wob=t;return}   // v2.0 石石醒來晃一下就好
     if(c.kind==='leaf'){c.spin=t;return}
     if(c.kind==='santa') c.hoho=t;
-    if(!c.hop&&!reduceMotion){startHop(c,c.x,c.y,t,360,c.kind==='moss'||c.kind==='santa'?6:10);c.t0=t;c.wait=Math.max(c.wait,700)}
+    if(!c.hop&&!reduceMotion){startHop(c,c.x,c.y,t,360,c.kind==='moss'||c.kind==='santa'||c.kind==='wenchang'?6:10);c.t0=t;c.wait=Math.max(c.wait,700)}
   },i*90+Math.random()*60));
 }
 const STAY={frog:1,pebble:1,leaf:1,beans:1};   // v2.0 這幾隻不會跑過來看水滴（呱呱離不開水塘、石石在睡、葉葉用飄的、搬搬隊在忙）
 function critterNotice(x,y){ // a drop lands nearby: dew and moss come to look
   for(const c of critters){
-    if(c.kind==='cap'||AIR[c.kind]||STAY[c.kind]||dist(c.x,c.y,x,y)>.16*U) continue;
-    const tg=around(x,y,.02,.035);
+    if(c.kind==='cap'||AIR[c.kind]||STAY[c.kind]||dist(c.x,c.y,x,y)>.16*U||now()-c.write<W_END) continue;
+    let tg=around(x,y,.02,.035);
+    if(c.kind==='wenchang'||c.kind==='zongzi'){ tg=inView(tg[0],tg[1]); if(wetAt(tg[0],tg[1])) continue; }   // v2.4
     if(c.kind==='dew'){ if(pondAt(tg[0],tg[1],1.05)) continue; const p=nearestPond(c.hx,c.hy); if(!p||!inPond(p,tg[0],tg[1],2.4)) continue; }
     else if(pondAt(tg[0],tg[1],1.15)) continue;
     c.tgt=tg;c.wait=0;c.wakeT=now();
@@ -1399,6 +1675,15 @@ function residents(x,y,acts,nG,bigTrees){
     if(dry&&!nK('santa')&&chance(.3)) acts.push(()=>{const c=makeCritter('santa',x,y,[x,y]);if(c&&!reduceMotion){c.hoho=now()+700}});
     if(!sleigh&&!document.hidden&&Date.now()-lastSleigh>60000&&chance(found.santaR?.08:.16)) acts.push(startSleigh);
     if(dry&&!plants.some(p=>p.type==='poinsettia')&&chance(.25)) acts.push(()=>{if(!plants.some(p=>p.type==='poinsettia')){const [a,b]=around(x,y,.02,.05);addPoin(a,b)}});
+  }
+  // v2.4：一月，文昌帝君和包中粽子會走進來（客人，跟公公一樣只在記憶體）；聰明蔥第一株 25%，之後每滴水有機會讓一株長大
+  if(january()){
+    const guest=(k,a,b)=>{[a,b]=inView(a,b);if(!wetAt(a,b)) makeCritter(k,a,b,[a,b])};   // 小溪、水塘裡不站
+    if(dry&&!nK('wenchang')&&chance(.3)) acts.push(()=>guest('wenchang',x,y));
+    if(dry&&!nK('zongzi')&&chance(.25)) acts.push(()=>guest('zongzi',...around(x,y,.05,.09)));
+    if(dry&&!scallions()&&chance(.25)) acts.push(()=>{if(!scallions()){const [a,b]=around(x,y,.02,.05);addScallion(a,b)}});
+    const young=plants.find(p=>p.type==='scallion'&&p.stage<3);
+    if(young&&chance(.2)) acts.push(()=>grow(young));
   }
   if(inForest()) forestResidents(x,y,acts,bigTrees,fl,nK,near);
 }
@@ -1444,28 +1729,72 @@ function drawSnow(){
   for(const f of flakes){const k=f.y>f.end-.05?(f.end-f.y)/.05:1;ctx.globalAlpha=Math.max(0,k);ctx.beginPath();ctx.arc(f.x*W,f.y*H,f.r,0,TAU);ctx.fill()}
   ctx.globalAlpha=1;
 }
-const GIFT=[['#e45c55','#f6d36b'],['#4f9a6a','#f4efe4'],['#5b84c9','#f6d36b'],['#f0c24a','#d8473e']], GIFT_MS=6000;
+const GIFT=[['#e45c55','#f6d36b'],['#4f9a6a','#f4efe4'],['#5b84c9','#f6d36b'],['#f0c24a','#d8473e']], GIFT_MS=10000, TAP_MS=2300;   // v2.4 可以點：沒點 10 秒後變成閃光，點了演完 2.3 秒才消失
+/* v2.4 可以點的禮物和小祝福。gf.b 有值＝文昌帝君的小祝福（0 准考證、1 平安符、2 文昌筆），沒有＝公公的禮物盒。
+   gf.tap（什麼時候被點）只有 tapGift() 會寫。 */
+const giftEnd=gf=>gf.tap?gf.tap+TAP_MS:gf.t0+GIFT_MS;
+const giftLand=gf=>gf.t0+(gf.fromY!==undefined?700:450);   // 落地以後才能點
+// 禮物放在客人面前 29*S 的地方（太近的話手指會點到人）；那一側放不下就放另一側
+function giftSpot(c){ const d=29*S/W, x=c.x+c.face*d; return x<.04||x>.96?clamp(c.x-c.face*d,.04,.96):x; }
+function giftHit(x,y){
+  const t=now(); let best=null,bd=Math.max(20,9*S);
+  for(const gf of gifts){ if(gf.tap||t<giftLand(gf)||t>giftEnd(gf)-150) continue; const d=Math.hypot((gf.x-x)*W,(gf.y-y)*H-4*S); if(d<bd){bd=d;best=gf} }
+  if(!best) return null;
+  for(const c of critters){ const p=critterPos(c,t); if(Math.hypot(x*W-p.cx,y*H-(p.cy-p.lift-CR[c.kind]*S*1.1))<bd) return null; }   // 離居民比較近，就是要點居民
+  return best;
+}
+function tapGift(gf){
+  const t=now(); gf.tap=t;
+  emit('message',gf.b===undefined?'打開禮物，跳出一顆小星星！':BLESS_SAY[gf.b]);
+  for(let i=0;i<6;i++){const a=i/6*TAU;sparks.push({x:gf.x*W+Math.cos(a)*11*S,y:gf.y*H-7*S+Math.sin(a)*8*S,t0:t+(reduceMotion?0:700+i*50),c:i%2?'#fff1b8':'#f3c645',star:1})}
+}
+function boxArt(b,c0,c1){ctx.fillStyle=c0;ctx.fillRect(-b,-b*2,b*2,b*2);ctx.fillStyle='rgba(0,0,0,.12)';ctx.fillRect(b*.35,-b*2,b*.65,b*2);ctx.fillStyle=c1;ctx.fillRect(-b*.2,-b*2,b*.4,b*2)}
+function lidArt(b,c0,c1){
+  ctx.fillStyle=c0;ctx.fillRect(-b*1.12,-b*2.35,b*2.24,b*.5);
+  ctx.fillStyle=c1;ctx.fillRect(-b*.2,-b*2.35,b*.4,b*.5);ctx.fillRect(-b*1.12,-b*2.15,b*2.24,b*.22);
+  for(const s of [-1,1]){ctx.beginPath();ctx.ellipse(s*b*.4,-b*2.55,b*.38,b*.22,s*.5,0,TAU);ctx.fill()}
+}
+// 公公的禮物打開：蓋子彈開，跳出一顆笑咪咪的小星星
+function giftOpen(gf,b,q){
+  if(reduceMotion) q=1500;
+  const [c0,c1]=GIFT[gf.col], a=ctx.globalAlpha*clamp((TAP_MS-q)/350,0,1), z=1+.5*easeBack(q/350), up=easeBack((q-250)/600), lid=clamp((q-200)/650,0,1);
+  ctx.save();ctx.globalAlpha=a;ctx.scale(z,z);
+  boxArt(b,c0,c1);
+  if(q>200){ctx.fillStyle='#5a3a28';ctx.beginPath();ctx.ellipse(0,-b*2,b,b*.28,0,0,TAU);ctx.fill()}
+  if(up>0){   // 星星從盒子裡跳出來
+    const R=b*1.15*Math.min(1,up);
+    ctx.save();ctx.translate(0,-b*(1.9+2.1*up)-(reduceMotion?0:Math.sin(q*.006)*b*.18));ctx.rotate(reduceMotion?0:Math.sin(q*.005)*.16);
+    ctx.fillStyle='#ffd75e';ctx.strokeStyle='#d99a2b';ctx.lineWidth=b*.14;ctx.lineJoin='round';ctx.beginPath();
+    for(let i=0;i<10;i++){const n=-Math.PI/2+i*Math.PI/5,l=i%2?R*.56:R;ctx.lineTo(Math.cos(n)*l,Math.sin(n)*l)}ctx.closePath();ctx.fill();ctx.stroke();
+    ctx.fillStyle='#3a2a1c';for(const s of [-1,1]){ctx.beginPath();ctx.arc(s*R*.2,-R*.05,R*.075,0,TAU);ctx.fill()}
+    ctx.strokeStyle='#3a2a1c';ctx.lineWidth=R*.07;ctx.lineCap='round';ctx.beginPath();ctx.arc(0,R*.06,R*.13,Math.PI*.15,Math.PI*.85);ctx.stroke();
+    ctx.restore();
+    ctx.save();ctx.beginPath();ctx.rect(-b*3,-b*2,b*6,b*3);ctx.clip();boxArt(b,c0,c1);ctx.restore();   // 盒子前緣蓋住還沒跳出來的部分
+  }
+  if(lid<1){ctx.globalAlpha=a*(1-lid*lid);ctx.translate(lid*b*2.4,-Math.sin(lid*Math.PI*.7)*b*2.2);ctx.rotate(lid*1.7);lidArt(b,c0,c1)}
+  ctx.restore();
+}
 function drawGift(gf,t){
   const age=t-gf.t0; if(age<0) return;
-  const b=2.6*S, X=gf.x*W, gy=gf.y*H; let Y=gy, sc=1, a=1;
-  if(gf.fromY!==undefined){const k=Math.min(1,age/700);Y=gf.fromY*H+(gy-gf.fromY*H)*k*k}
+  const bless=gf.b!==undefined, b=(bless?2.9:2.6)*S, X=gf.x*W, gy=gf.y*H; let Y=gy, sc=1, rot=0, a=1, sh=1;
+  if(bless){ if(!reduceMotion){const k=Math.min(1,age/450);Y=gy-(1-k*k)*19*S;rot=(1-k)*1.2;sh=k} }
+  else if(gf.fromY!==undefined){const k=Math.min(1,age/700);Y=gf.fromY*H+(gy-gf.fromY*H)*k*k}
   else if(!reduceMotion) sc=easeBack(age/450);
-  if(age>GIFT_MS-500) a=Math.max(0,(GIFT_MS-age)/500);
-  if(age>GIFT_MS-500&&!gf.poof){gf.poof=1;sparks.push({x:X,y:Y-b*2,t0:t,c:'#f3c645'})}
+  if(!gf.tap){
+    if(age>GIFT_MS-500){ a=Math.max(0,(GIFT_MS-age)/500); if(!gf.poof){gf.poof=1;sparks.push({x:X,y:Y-b*2,t0:t,c:'#f3c645'})} }
+    const h=(age%2200)/420; if(!reduceMotion&&age>1500&&h<1) Y-=Math.sin(Math.PI*h)*2.4*S;   // 隔一下跳一下，讓人知道可以點
+  }
   const base=ctx.globalAlpha; ctx.save();ctx.globalAlpha=base*a;
-  ctx.fillStyle=PAL.shadow;ctx.beginPath();ctx.ellipse(X,gy,b*1.1,b*.35,0,0,TAU);ctx.fill();
-  ctx.translate(X,Y);ctx.scale(sc,sc);
-  const [c0,c1]=GIFT[gf.col];
-  ctx.fillStyle=c0;ctx.fillRect(-b,-b*2,b*2,b*2);
-  ctx.fillStyle='rgba(0,0,0,.12)';ctx.fillRect(b*.35,-b*2,b*.65,b*2);
-  ctx.fillStyle=c0;ctx.fillRect(-b*1.12,-b*2.35,b*2.24,b*.5);
-  ctx.fillStyle=c1;ctx.fillRect(-b*.2,-b*2.35,b*.4,b*2.35);ctx.fillRect(-b*1.12,-b*2.15,b*2.24,b*.22);
-  for(const s of [-1,1]){ctx.beginPath();ctx.ellipse(s*b*.4,-b*2.55,b*.38,b*.22,s*.5,0,TAU);ctx.fill()}
+  ctx.fillStyle=PAL.shadow;ctx.beginPath();ctx.ellipse(X,gy,b*(bless?1.4:1.1)*sh,b*(bless?.4:.35)*sh,0,0,TAU);ctx.fill();
+  ctx.translate(X,Y);ctx.rotate(rot);ctx.scale(sc,sc);
+  if(bless) blessTap(gf.b,b,gf.tap?t-gf.tap:-1);
+  else if(gf.tap) giftOpen(gf,b,t-gf.tap);
+  else{ boxArt(b,...GIFT[gf.col]); lidArt(b,...GIFT[gf.col]); }
   ctx.restore();
 }
 function tickDecember(t,dt){
   snowTick(t,dt);
-  for(let i=gifts.length-1;i>=0;i--) if(t-gifts[i].t0>GIFT_MS) gifts.splice(i,1);
+  for(let i=gifts.length-1;i>=0;i--) if(t>giftEnd(gifts[i])) gifts.splice(i,1);
   if(sleigh&&t-sleigh.t0>sleigh.d) sleigh=null;
 }
 function streakTick(){   // v1.3：5 分鐘內答對 10 次（算 addWater 的次數，不算水滴數）→ 來一朵小雲
@@ -1507,6 +1836,22 @@ const GUIDE_CSS=`
 .glove-btn[aria-pressed="true"]{background:var(--right);color:var(--panel);opacity:1}
 .undo-btn[hidden]{display:none}
 .stale:not([hidden]) ~ .glove-btn,.stale:not([hidden]) ~ .undo-btn{display:none}
+.tool-btn{display:none}
+@media (max-width:760px){   /* v2.3 手機：四顆鈕收進右上角一顆，土地才有地方點 */
+  .tool-btn{position:absolute;right:.75rem;top:.75rem;width:2.5rem;height:2.5rem;display:grid;place-items:center;padding:0;color:var(--ink);background:var(--panel);border:0;border-radius:50%;cursor:pointer;opacity:.85}
+  .tool-btn svg{width:1.15rem;height:1.15rem;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+  .tool-btn .dot{position:absolute;right:.1rem;top:.1rem;width:9px;height:9px;border-radius:50%;background:var(--wrong)}
+  .tool-btn .dot[hidden]{display:none}
+  .stale:not([hidden]) ~ .tool-btn,.land.gloved .tool-btn{display:none}
+  .land:not(.menu-open) .guide-btn,.land:not(.menu-open) .map-btn,.land:not(.menu-open) .snap,.land:not(.menu-open):not(.gloved) .glove-btn{display:none}
+  .land.menu-open .guide-btn,.land.menu-open .map-btn,.land.menu-open .snap,.land.menu-open .glove-btn{left:auto;right:.75rem;padding:.5rem 1rem;opacity:1}
+  .land.menu-open .guide-btn{top:3.75rem}
+  .land.menu-open .glove-btn{top:6.4rem}
+  .land.menu-open .snap{top:9.05rem}
+  .land.menu-open .map-btn{top:11.7rem}
+  .land.gloved .glove-btn{top:.75rem;padding:.5rem 1rem}
+  .land.gloved .undo-btn{top:.75rem;right:6.4rem;padding:.5rem 1rem}
+}
 .land.gloved{-webkit-user-select:none;user-select:none}
 .land.gloved canvas{touch-action:none;cursor:grab}
 .guide{position:fixed;inset:0;z-index:20;background:rgba(18,22,14,.5);display:grid;place-items:center;padding:1.25rem;animation:gfade .2s ease-out}
@@ -1580,6 +1925,11 @@ const G={};   // 圖鑑的 DOM（元素參考，不靠 getElementById）
   const ub=document.createElement('button');
   ub.className='undo-btn'; ub.id='undoBtn'; ub.type='button'; ub.hidden=true;
   land.appendChild(ub);
+  // v2.3 手機的工具鈕（寬螢幕用 CSS 藏起來）
+  const tb=document.createElement('button');
+  tb.className='tool-btn'; tb.id='toolBtn'; tb.type='button'; tb.setAttribute('aria-label','土地工具'); tb.setAttribute('aria-expanded','false');
+  tb.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg><i class="dot" hidden></i>';
+  land.appendChild(tb);
   const dlg=document.createElement('div');
   dlg.className='guide'; dlg.id='guide'; dlg.hidden=true;
   dlg.setAttribute('role','dialog'); dlg.setAttribute('aria-modal','true'); dlg.setAttribute('aria-labelledby','gTitle');
@@ -1591,7 +1941,7 @@ const G={};   // 圖鑑的 DOM（元素參考，不靠 getElementById）
     '<div class="g-bkbtns"><button type="button" id="gBkSave">下載備份</button><button type="button" id="gBkLoad">從備份還原</button>'+
     '<input type="file" id="gBkFile" accept=".json,application/json" hidden></div><p class="g-bknote" id="gBkNote"></p></footer></div>';
   document.body.appendChild(dlg);
-  Object.assign(G,{guideBtn:btn, mapBtn:mb, gloveBtn:gb, undoBtn:ub, gcount:btn.querySelector('.gc'), gdot:btn.querySelector('.dot'), guide:dlg,
+  Object.assign(G,{guideBtn:btn, mapBtn:mb, gloveBtn:gb, undoBtn:ub, toolBtn:tb, gcount:btn.querySelector('.gc'), gdot:btn.querySelector('.dot'), guide:dlg,
     gBar:dlg.querySelector('#gBar'), gSub:dlg.querySelector('#gSub'), gLand:dlg.querySelector('#gLand'), gClose:dlg.querySelector('.g-close'), gBody:dlg.querySelector('.g-body'),
     gBkInfo:dlg.querySelector('#gBkInfo'), gBkSave:dlg.querySelector('#gBkSave'), gBkLoad:dlg.querySelector('#gBkLoad'),
     gBkFile:dlg.querySelector('#gBkFile'), gBkNote:dlg.querySelector('#gBkNote')});
@@ -1647,6 +1997,12 @@ const GUIDE=[
   {k:'santaR', name:'雪橇', art:'sleigh',rare:true,
    desc:'十二月偶爾從天上飛過的雪橇，麋鹿的鼻子會發紅光，沿路丟下禮物。',
    hint:'十二月的時候，抬頭看看天上'},
+  {k:'wenchang', name:'文昌帝君', art:'critter',kind:'wenchang',v:0,
+   desc:'只在一月來玩。點他，他會拿毛筆在空中寫一個「中」，掉下一個小祝福。小祝福也可以點點看。',
+   hint:'一月的時候，多澆幾次水看看'},
+  {k:'zongzi', name:'包中粽子', art:'critter',kind:'zongzi',v:0,
+   desc:'只在一月來玩，頭帶上寫著「包中」。點它會跳起來揮鉛筆，幫你加油。',
+   hint:'一月的時候，有誰綁著紅頭帶跳來跳去'},
   {sec:'花草',note:'在對的地方澆水，會長出不一樣的植物'},
   {k:'clover', name:'三葉草', art:'plant',type:'clover',color:0,ps:.05,
    desc:'一叢一叢的三葉草，長大會開白色的小絨球花。會自己慢慢蔓延。',
@@ -1678,6 +2034,9 @@ const GUIDE=[
   {k:'poinsettiaR', name:'白聖誕紅', art:'plant',type:'poinsettia',color:5,ps:.024,rare:true,
    desc:'白色的聖誕紅，很少見。',
    hint:'聖誕紅也有不是紅色的'},
+  {k:'scallion', name:'聰明蔥', art:'plant',type:'scallion',color:0,ps:.03,
+   desc:'只在一月長。三根蔥擠在一起睡覺，長大會綁上紅繩醒過來。考完了也會留在這裡。',
+   hint:'一月的時候，在花草旁邊澆水'},
   {sec:'土地的秘密',note:'照顧土地時會慢慢發生的事'},
   {k:'pond', name:'水塘', art:'pond',
    desc:'同一塊地澆了太多水，就積成一個小水塘。',
@@ -1791,13 +2150,14 @@ function onLand(key){
 }
 const UNIT_WORD={pond:'個',lily:'朵',tree:'棵',ring:'個',fly:'隻',violet:'朵',cloud:'朵',cloudR:'朵',puff:'團',puffR:'團',
   clover:'叢',cloverR:'叢',sunflower:'朵',sunflowerR:'朵',tulip:'朵',tulipR:'朵',pumpkin:'顆',pumpkinR:'顆',
-  santa:'位',santaR:'台',poinsettia:'株',poinsettiaR:'株',
+  santa:'位',santaR:'台',wenchang:'位',zongzi:'顆',scallion:'叢',poinsettia:'株',poinsettiaR:'株',
   frog:'隻',frogR:'隻',pebble:'顆',pebbleR:'顆',acorn:'顆',acornR:'顆',leaf:'片',leafR:'片',beans:'隊',
   cattail:'叢',cattailR:'叢',fern:'叢',fernR:'叢',lilyvalley:'株',lilyvalleyR:'株',oak:'棵',willow:'棵'};
 function updateGuideBtn(){
   const items=shownItems(), n=items.filter(e=>found[e.k]).length;
   G.gcount.textContent=n+'/'+items.length;
   G.gdot.hidden=!Object.keys(newFound).length;
+  updateToolDot();
 }
 
 /* ---------- portraits: the real drawing code, pointed at a small canvas ---------- */
@@ -1818,6 +2178,7 @@ function pokePortrait(pt,t){
   else if(c.kind==='pebble'){c.awake=t;c.dir=1;c.rd=0;c.roll=reduceMotion?-1e9:t}   // v2.0 圖鑑裡原地翻一圈
   else if(c.kind==='leaf') c.spin=t;
   else if(c.kind==='acorn'){}   // 掀帽子（畫的時候看 c.poke）
+  else if(c.kind==='wenchang'){ if(t-c.write>=W_END){c.write=t;if(!c.hop&&!reduceMotion)startHop(c,c.x,c.y,t,380,6)} }   // v2.4
   else{ if(c.kind==='frog') c.croak=t; if(!c.hop&&!reduceMotion) startHop(c,c.x,c.y,t,440,15); }
 }
 function tickPortraitCritter(c,t){
@@ -1844,14 +2205,14 @@ function drawPortrait(pt,t){
     switch(e.art){
       case 'critter':{
         if(!st.c){
-          st.c=newCritter(e.kind,.5,e.kind==='cap'?.8:AIR[e.kind]?.86:.78,[.5,.8],{v:e.v,seed:e.kind==='moss'?(e.v?.31:.12):.37,born:-1e9});
+          st.c=newCritter(e.kind,e.kind==='wenchang'?.42:.5,e.kind==='cap'?.8:AIR[e.kind]?.86:.78,[.5,.8],{v:e.v,seed:e.kind==='moss'?(e.v?.31:.12):.37,born:-1e9});
           st.c.e=1;st.c.state='out';st.c.pstate='out';st.c.pt0=t;st.c.nextHop=t+800+Math.random()*2000;st.c.face=1;
           if(AIR[e.kind]){st.c.alt=st.c.talt={bee:17,puff:9,cloud:16}[e.kind]}
         }
         tickPortraitCritter(st.c,t);
         if(e.kind==='moss') st.c.face=1;
         if(e.kind==='bee'){S=P*.016;drawFlower({seed:.3,color:e.v?5:2},.5*W,.94*H,2,1,t)}
-        S=P*({dew:.027,bee:.03,ladybug:.028,puff:.026,cloud:.024,santa:.025,frog:.026,pebble:.026,acorn:.03,leaf:.028,beans:.019}[e.kind]||.024);
+        S=P*({dew:.027,bee:.03,ladybug:.028,puff:.026,cloud:.024,santa:.025,wenchang:.0225,zongzi:.034,frog:.026,pebble:.026,acorn:.03,leaf:.028,beans:.019}[e.kind]||.024);
         drawCritter(st.c,t);break;
       }
       case 'pond':{
@@ -1972,7 +2333,7 @@ function sizePortraits(){
 function closeGuide(){
   G.guide.hidden=true; portraits.length=0;
   newFound={}; updateGuideBtn(); save();
-  G.guideBtn.focus({preventScroll:true});
+  (G.guideBtn.offsetParent?G.guideBtn:G.toolBtn).focus({preventScroll:true});   // 手機上圖鑑鈕收在選單裡
 }
 function renderPortraits(t){
   if(G.guide.hidden) return;
@@ -2450,7 +2811,7 @@ function critterViews(t){
   }
   return out;
 }
-const PLANT_BOX={grass:[7,24],flower:[8,34],tree:[29,95],mushroom:[4,8],clover:[9,17],sunflower:[10,42],tulip:[9,33],pumpkin:[12,15],poinsettia:[11,26],
+const PLANT_BOX={grass:[7,24],flower:[8,34],tree:[29,95],mushroom:[4,8],clover:[9,17],sunflower:[10,42],tulip:[9,33],pumpkin:[12,15],poinsettia:[11,26],scallion:[10,23],
   cattail:[8,34],fern:[22,22],lilyvalley:[14,26]};   // [half width, height] in S units（v2.0 香蒲、蕨、鈴蘭）
 function foliageAlpha(p,X,Y,views){
   const box=PLANT_BOX[p.type]; if(!box) return 1;
@@ -2492,6 +2853,7 @@ const SPECIES={
   tulip:    {draw:(p,X,Y,a,t)=>drawNewPlant(drawTulip,p,X,Y,a,t,1.3)},
   pumpkin:  {draw:(p,X,Y,a,t)=>drawNewPlant(drawPumpkin,p,X,Y,a,t,1.1)},
   poinsettia:{draw:(p,X,Y,a,t)=>drawNewPlant(drawPoinsettia,p,X,Y,a,t,1.9)},
+  scallion: {draw:(p,X,Y,a,t)=>drawNewPlant(drawScallion,p,X,Y,a,t,1)},   // v2.4
   cattail:  {draw:(p,X,Y,a,t)=>drawNewPlant(drawCattail,p,X,Y,a,t,1.05)},
   fern:     {draw:(p,X,Y,a,t)=>drawNewPlant(drawFern,p,X,Y,a,t,1.3)},
   lilyvalley:{draw:(p,X,Y,a,t)=>drawNewPlant(drawLilyvalley,p,X,Y,a,t,1.5)},
@@ -2605,7 +2967,26 @@ function updateMapBtn(){
   const b=G.mapBtn; b.hidden=!forestOpen;
   b.querySelector('.ml').textContent=inForest()?'← 回第一塊地':'去水邊樹林 →';
   b.querySelector('.dot').hidden=forestSeen||inForest();
+  updateToolDot();
 }
+/* v2.3 手機的工具選單。State Ownership：menuOpen 只有 setMenu() 能寫；工具鈕、選了任何一項、點土地、答對題目、freeze 都只呼叫它。
+   寬螢幕四顆鈕一直都在，menu-open 這個 class 沒有作用。 */
+let menuOpen=false;
+function setMenu(on){
+  if(on===menuOpen) return;
+  menuOpen=on; land.classList.toggle('menu-open',on);
+  G.toolBtn.setAttribute('aria-expanded',String(on));
+  G.toolBtn.querySelector('path').setAttribute('d',on?'M6 6l12 12M18 6L6 18':'M4 7h16M4 12h16M4 17h16');
+  updateToolDot();
+}
+// 收著的時候，圖鑑或水邊樹林有紅點，工具鈕上也要看得到
+function updateToolDot(){ G.toolBtn.querySelector('.dot').hidden=menuOpen||(G.gdot.hidden&&(G.mapBtn.hidden||G.mapBtn.querySelector('.dot').hidden)); }
+G.toolBtn.onclick=e=>{ if(e.detail) G.toolBtn.blur(); setMenu(!menuOpen); };
+land.addEventListener('click',e=>{   // capture：選單開著時點土地只收選單，不會不小心滴水；選了一項就收起來
+  if(!menuOpen||G.toolBtn.contains(e.target)) return;
+  setMenu(false);
+  if(e.target===cv) e.stopPropagation();
+},true);
 G.mapBtn.onclick=()=>switchMap(inForest()?'home':'forest');
 // v2.2 拔草。用滑鼠／手指按完就放掉焦點，不然接著按 Enter 想跳下一題，會變成又按到這顆鈕
 G.gloveBtn.onclick=e=>{
@@ -2826,9 +3207,9 @@ requestAnimationFrame(frame);
 const api={
   VERSION,
   load, save, reset, on,
-  addWater(n){ n=n|0; if(n<=0) return; water+=n; setGlove(false); syncWater(true); critterCheer(); streakTick(); },   // 答對：居民一起跳；連續答對會來小雲
+  addWater(n){ n=n|0; if(n<=0) return; water+=n; setGlove(false); setMenu(false); syncWater(true); critterCheer(); streakTick(); },   // 答對：居民一起跳；連續答對會來小雲
   refresh(){ syncWater(false); },               // 啟動時畫一次水滴列與提示字
-  freeze(){ setGlove(false); frozen=true; clearTimeout(saveT); },
+  freeze(){ setGlove(false); setMenu(false); frozen=true; clearTimeout(saveT); },
   get water(){ return water; },
   get activeMap(){ return activeMap; },
   get forestOpen(){ return forestOpen; },   // v2.0
@@ -2843,7 +3224,7 @@ const api={
       fade:(()=>{const vs=critterViews(t);return plants.map(p=>vs.length&&p.type!=='lily'?foliageAlpha(p,p.x*W,p.y*H,vs):1)})(),
       plants:plants.map(p=>({type:p.type,x:p.x,y:p.y})), ponds:ponds.map(p=>({x:p.x,y:p.y,r:p.r})), W, H, S,
       found:{...found}, newFound:{...newFound}, seenKinds:{...seenKinds}, guideOpen:!G.guide.hidden, now:t,
-      map:activeMap, forestOpen, n:maps.forest?maps.forest.n:0, homePlants:maps.home.plants.length, petals:petals.length, glove, pulls:pullCount(),   // v2.2
+      map:activeMap, forestOpen, n:maps.forest?maps.forest.n:0, homePlants:maps.home.plants.length, petals:petals.length, gifts:gifts.map(g=>({x:g.x*W,y:g.y*H,b:g.b,tap:!!g.tap,ready:t>=giftLand(g)})), glove, pulls:pullCount(), menuOpen,   // v2.2／v2.3
       plantsFull:plants.map(p=>({type:p.type,x:p.x,y:p.y,stage:p.stage,color:p.color,nb:p.nb})),
     };
   },
