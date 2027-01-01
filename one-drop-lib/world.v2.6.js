@@ -15,7 +15,7 @@
    水、圖鑑（found/seenKinds）、頁面的答題進度仍然只寫在第一塊地的 key。 */
 (function(){
 'use strict';
-const VERSION='2.4';
+const VERSION='2.6';
 
 function create(cfg){
 const $=id=>document.getElementById(id);
@@ -39,6 +39,7 @@ function bindMap(){ const m=maps[activeMap]; plants=m.plants; wets=m.wets; ponds
    開局就有三棵橡樹、一棵溪邊的小垂柳（中樹，要自己澆大）、香蒲、蕨、鈴蘭。溪和小水潭每次從這裡重建，不存檔。
    小垂柳一開始就是中樹：大樹上限 5 棵連中樹一起算，先佔一個名額，才不會被別的樹苗搶光、永遠長不大。
    座標 0～1；溪寬 w 是 U 的比例。植物的 seed 用 hash 算（不用 Math.random，第一塊地的亂數順序不受影響）。 */
+const FIRST_POND_AT=40;   // v2.6 第一塊地長到幾株還沒有水塘，就送第一個
 const OPEN_AT=300;   // 第一塊地長到幾株開第二塊地（2026-11-21 主人定：300 株；普通格那一條拿掉）
 const LAYOUT={
   home:{name:'第一塊地',stream:null},
@@ -324,6 +325,12 @@ function outcome(x,y){
   const treeClose=plants.some(p=>p.type==="tree"&&p.stage===3&&dist(p.x,p.y,x,y)<.04*U);
   if(soaked>=6 && ponds.filter(p=>!p.fixed).length<4 && !treeClose && !inStream(x,y,2.2) && !ponds.some(p=>dist(p.x,p.y,x,y)<.16*U) && chance(.35)){
     acts.push(()=>makePond(x,y)); return acts;
+  }
+
+  // v2.6：到處滴的人幾乎積不出水塘（露露、睡蓮就不會來）。第一塊地長到 40 株還沒有水塘，這一滴就積成第一個。
+  // 看株數、不另外記「滴過幾滴」，存檔格式不用改；太靠邊或旁邊有樹就等下一滴。長在那裡的植物 makePond 會推到岸邊
+  if(!inForest() && !ponds.length && plants.length>=FIRST_POND_AT && x>.15&&x<.85&&y>.3&&y<.88 && !plants.some(p=>p.type==='tree'&&dist(p.x,p.y,x,y)<.09*U)){
+    acts.push(()=>{if(!ponds.length) makePond(x,y)}); return acts;
   }
 
   const fresh=()=>{
@@ -889,12 +896,14 @@ function drawMoss(c,t,p,g){
   }
   // flower tucked on its side
   const fc=c.v?PAL.flower[5]:PAL.flower[Math.floor(hash(c.seed,7)*5)];
-  flowerHead(rx*.62,cy-ry*.62,r*.3,fc,1);
+  if(january()) flowerHead(rx*.84,cy-ry*.12,r*.3,fc,1);   // 讓開帽沿（紫花是稀有苔球的記號，要看得到）
+  else flowerHead(rx*.62,cy-ry*.62,r*.3,fc,1);
   ctx.scale(c.face,1);
   const awake=happy(c,t)||t-c.wakeT<1800;
   eyes(c,t,r*.34,cy+ry*.08,r*.15,awake?lookAt(X,Y,r):0,awake);
   cheeks(r*.6,cy+ry*.32,r*.16);
   if(awake){ctx.strokeStyle='#2a2a2a';ctx.lineWidth=r*.08;ctx.lineCap='round';ctx.beginPath();ctx.arc(0,cy+ry*.28,r*.1,Math.PI*.15,Math.PI*.85);ctx.stroke()}
+  if(january()){ctx.translate(0,cy-ry*.66);scholarHat(r*.92,t,c.seed,p.lift)}   // v2.6 一月苔球也戴狀元帽（只有畫法，不進存檔）
   ctx.restore();
   if(!awake&&!reduceMotion){ // drifting z
     const k=((t*.00035+c.seed)%1);
@@ -1092,7 +1101,7 @@ function drawPoinsettia(g,v,s,t,seed,rare){
   g.restore();
 }
 /* ---------- v2.4 一月限定（照 docs/january-preview.html 第 3 版）：狀元帽、文昌帝君、包中粽子、聰明蔥、小祝福 ---------- */
-const WEN_SAY=['會的都寫對，猜的也猜對','先看完題目再動筆','畫卡記得對題號','准考證帶了沒？','今天早點睡'], WEN_AFTER='考完了，辛苦了！去玩吧';   // 1/25 起說 WEN_AFTER
+const WEN_SAY=['會的都寫對，猜的也猜對','先看完題目再動筆','畫卡記得對題號','要拿高分：單字+刷題+練手寫','有背有分，多貝多芬','慢慢來，帝君罩你','今天早點睡'], WEN_AFTER='考完了，辛苦了！去玩吧';   // 1/25 起說 WEN_AFTER
 const BLESS_SAY=['准考證蓋好章了，放心去考','平安符亮起來了，今天都會順順的','文昌筆打了一個勾，這題答對了'];
 let wenI=0;
 function guestShadow(p,rx){ctx.fillStyle=PAL.shadow;ctx.beginPath();ctx.ellipse(p.cx,p.cy+S*.4,rx*Math.max(.55,1-p.lift/(30*S)),rx*.32,0,0,TAU);ctx.fill()}
