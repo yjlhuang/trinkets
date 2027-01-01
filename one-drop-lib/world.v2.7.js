@@ -15,7 +15,7 @@
    水、圖鑑（found/seenKinds）、頁面的答題進度仍然只寫在第一塊地的 key。 */
 (function(){
 'use strict';
-const VERSION='2.5';
+const VERSION='2.7';
 
 function create(cfg){
 const $=id=>document.getElementById(id);
@@ -39,6 +39,7 @@ function bindMap(){ const m=maps[activeMap]; plants=m.plants; wets=m.wets; ponds
    開局就有三棵橡樹、一棵溪邊的小垂柳（中樹，要自己澆大）、香蒲、蕨、鈴蘭。溪和小水潭每次從這裡重建，不存檔。
    小垂柳一開始就是中樹：大樹上限 5 棵連中樹一起算，先佔一個名額，才不會被別的樹苗搶光、永遠長不大。
    座標 0～1；溪寬 w 是 U 的比例。植物的 seed 用 hash 算（不用 Math.random，第一塊地的亂數順序不受影響）。 */
+const FIRST_POND_AT=40;   // v2.6 第一塊地長到幾株還沒有水塘，就送第一個
 const OPEN_AT=300;   // 第一塊地長到幾株開第二塊地（2026-11-21 主人定：300 株；普通格那一條拿掉）
 const LAYOUT={
   home:{name:'第一塊地',stream:null},
@@ -326,6 +327,12 @@ function outcome(x,y){
     acts.push(()=>makePond(x,y)); return acts;
   }
 
+  // v2.6：到處滴的人幾乎積不出水塘（露露、睡蓮就不會來）。第一塊地長到 40 株還沒有水塘，這一滴就積成第一個。
+  // 看株數、不另外記「滴過幾滴」，存檔格式不用改；太靠邊或旁邊有樹就等下一滴。長在那裡的植物 makePond 會推到岸邊
+  if(!inForest() && !ponds.length && plants.length>=FIRST_POND_AT && x>.15&&x<.85&&y>.3&&y<.88 && !plants.some(p=>p.type==='tree'&&dist(p.x,p.y,x,y)<.09*U)){
+    acts.push(()=>{if(!ponds.length) makePond(x,y)}); return acts;
+  }
+
   const fresh=()=>{
     // v1.3：秋天（10～11 月）空地偶爾冒出南瓜藤
     if(autumn() && chance(.05)){ const pc=pumpkinColor(); if(pc!==null){ acts.push(()=>addPumpkin(x,y)); return; } }
@@ -487,6 +494,7 @@ cv.addEventListener('click',e=>{
   const x=(e.clientX-r.left)/W, y=(e.clientY-r.top)/H;
   const gf=giftHit(x,y);
   if(gf){ tapGift(gf); return; }   // v2.4 禮物和小祝福可以點（不滴水）
+  if(tapFlyer(x,y)) return;        // v2.7 飛過去的也可以點（不滴水）
   const c=critterHit(x,y);
   if(c){ poke(c); return; }
   dropAt(x,y);
@@ -889,12 +897,14 @@ function drawMoss(c,t,p,g){
   }
   // flower tucked on its side
   const fc=c.v?PAL.flower[5]:PAL.flower[Math.floor(hash(c.seed,7)*5)];
-  flowerHead(rx*.62,cy-ry*.62,r*.3,fc,1);
+  if(january()) flowerHead(rx*.84,cy-ry*.12,r*.3,fc,1);   // 讓開帽沿（紫花是稀有苔球的記號，要看得到）
+  else flowerHead(rx*.62,cy-ry*.62,r*.3,fc,1);
   ctx.scale(c.face,1);
   const awake=happy(c,t)||t-c.wakeT<1800;
   eyes(c,t,r*.34,cy+ry*.08,r*.15,awake?lookAt(X,Y,r):0,awake);
   cheeks(r*.6,cy+ry*.32,r*.16);
   if(awake){ctx.strokeStyle='#2a2a2a';ctx.lineWidth=r*.08;ctx.lineCap='round';ctx.beginPath();ctx.arc(0,cy+ry*.28,r*.1,Math.PI*.15,Math.PI*.85);ctx.stroke()}
+  if(january()){ctx.translate(0,cy-ry*.66);scholarHat(r*.92,t,c.seed,p.lift)}   // v2.6 一月苔球也戴狀元帽（只有畫法，不進存檔）
   ctx.restore();
   if(!awake&&!reduceMotion){ // drifting z
     const k=((t*.00035+c.seed)%1);
@@ -1066,6 +1076,122 @@ function drawSleigh(t){
   drawSleighAt(X,Y,t,sl.seed);
   for(const d of sl.drops) if(!d.done&&k>=d.at){ d.done=1; if(gifts.length<6&&X>0&&X<W) gifts.push({x:clamp((X-r*.8)/W,.03,.97),y:clamp(sl.gy+(Math.random()-.5)*.06,.1,.97),fromY:Y/H,t0:t,col:Math.floor(Math.random()*4)}); }
 }
+/* ---------- v2.7 一月限定：連對 5 題，有人飛過去（帝君出巡、包中熱氣球、Excellent! 火箭；都只在記憶體） ----------
+   winRun（一路連對幾題）只有 addWater() 和 wrong() 會改；flyer（正在飛的）只有 startFlyer()、drawFlyer()、tapFlyer() 會寫。
+   全部不呼叫 Math.random，土地的亂數順序不變。畫法：原點是中心，往右飛，q＝被點之後過了幾毫秒。 */
+const FLY_EVERY=5, FLY_TAP=1400, FT='"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif';
+let winRun=0, flyer=null, lastFly='';
+const rider=(kind,seed)=>({kind,seed,v:0,face:1,blinkT:-1e9,poke:-1e9,cheer:-1e9,wakeT:-1e9,write:-1e9,moving:-1e9});
+const CAST={wen:rider('wenchang',.42),zong:rider('zongzi',.37),big:rider('zongzi',.61),moss:rider('moss',.12),moss2:rider('moss',.8),dew:rider('dew',.66)};
+const wob=(t,sp,ph=0)=>reduceMotion?0:Math.sin(t*sp+ph);
+function drawRider(c,x,y,g,t,q,rot=0){   // 借土地上的本尊來坐；飛在天上，不畫腳下的影子
+  c.blinkT=(t+c.seed*5000)%3600<130?t:-1e9; c.poke=q<FLY_TAP||c.kind==='moss'?t:-1e9;
+  const sh=PAL.shadow, hv=hover; PAL.shadow='rgba(0,0,0,0)'; hover=null;
+  ctx.save();ctx.translate(x*S,y*S);ctx.rotate(rot);
+  ({wenchang:drawWenchang,zongzi:drawZongzi,moss:drawMoss,dew:drawDew})[c.kind](c,t,{cx:0,cy:0,lift:0,sq:wob(t,.006,c.seed*9)*.04},g);
+  ctx.restore(); PAL.shadow=sh; hover=hv;
+}
+const bannerFs=(s=S)=>Math.max(10.5*s,15);   // 手機上也要讀得到，所以有最小字
+const bannerLen=(txt,s)=>([...txt].length*1.12+1)*bannerFs(s)+5*s;
+function banner(txt,x,y,t){   // 拖在後面的紅布條；x、y 是右端，字一個一個跟著布飄
+  const fs=bannerFs(), n=[...txt], pad=fs*.5, L=n.length*fs*1.12+pad*2, h=fs*1.5, X=x*S, Y=y*S, x0=X-5*S;
+  const wy=d=>wob(t,.006,-d/(fs*1.5))*fs*.16*Math.min(1,d/fs);
+  ctx.strokeStyle='#a87b3c';ctx.lineWidth=S*.5;ctx.beginPath();ctx.moveTo(X,Y-h*.1);ctx.lineTo(x0,Y-h*.45);ctx.moveTo(X,Y-h*.1);ctx.lineTo(x0,Y+h*.45);ctx.stroke();
+  ctx.beginPath();
+  for(let i=0;i<=16;i++){const d=L*i/16;ctx.lineTo(x0-d,Y-h/2+wy(d))}
+  ctx.lineTo(x0-L+fs*.4,Y+wy(L));
+  for(let i=16;i>=0;i--){const d=L*i/16;ctx.lineTo(x0-d,Y+h/2+wy(d))}
+  ctx.closePath();ctx.fillStyle='#cf3b36';ctx.fill();ctx.strokeStyle='#f0c453';ctx.lineWidth=fs*.09;ctx.stroke();
+  ctx.fillStyle='#fff6d8';ctx.font=`900 ${fs}px ${FT}`;ctx.textAlign='center';ctx.textBaseline='middle';
+  n.forEach((c,i)=>{const d=L-pad-fs*1.12*(i+.5)-fs*.1;ctx.save();ctx.translate(x0-d,Y+wy(d)+fs*.04);ctx.rotate(wob(t,.006,-d/(fs*1.5)+1.5)*.07);ctx.fillText(c,0,0);ctx.restore()});
+  ctx.textAlign='start';ctx.textBaseline='alphabetic';
+}
+function flyStar(x,y,r,col,rot){ctx.fillStyle=col;ctx.beginPath();for(let i=0;i<10;i++){const a=rot-Math.PI/2+i*Math.PI/5,l=i%2?r*.45:r;ctx.lineTo(x+Math.cos(a)*l,y+Math.sin(a)*l)}ctx.closePath();ctx.fill()}
+function flyTrail(t,n,life,len,fall,fn){   // 留在後面、慢慢掉下來的小東西（位置由時間算，不用存）
+  if(reduceMotion) return; const b=ctx.globalAlpha;
+  for(let i=0;i<n;i++){const u=t/life+i/n,k=u-Math.floor(u),s=hash(i+Math.floor(u)%97*7,3);ctx.globalAlpha=b*Math.min(1,k*6)*(1-k);fn(-k*len*S,(s-.5)*7*S+k*k*fall*S,s)}
+  ctx.globalAlpha=b;
+}
+function artCloud(t,q){   // 帝君出巡：祥雲有兩隻小腳，踩著小碎步
+  const puffs=(list,col,dy=0)=>{ctx.fillStyle=col;ctx.beginPath();for(const [x,y,r] of list){ctx.moveTo((x+r)*S,(y+dy)*S);ctx.arc(x*S,(y+dy)*S,r*S,0,TAU)}ctx.fill()};
+  const curl=(x,y,r,s,col)=>{ctx.strokeStyle=col;ctx.lineWidth=S*.9;ctx.lineCap='round';ctx.beginPath();for(let i=0;i<=22;i++){const a=i/22*Math.PI*2.6,l=r*(1-i/26);ctx.lineTo((x+Math.cos(a)*l*s)*S,(y+Math.sin(a)*l)*S)}ctx.stroke()};
+  flyTrail(t,12,1900,62,24,(x,y,s)=>flyStar(x-12*S,y+7*S,(1+s*1.3)*S,s<.5?'#f3c645':'#fff1b8',s*6));
+  banner('考運昌隆',-15,-1,t);
+  for(const [x,ph] of [[-7,0],[5,Math.PI]]) puffs([[x+wob(t,.013,ph)*2.4,7.5-Math.max(0,wob(t,.013,ph+1.57))*2.2,3.1]],'#f3d9e4');
+  const C=[[-13,2,5],[-6,0,6.6],[2,-.5,7],[10,1.2,5.8],[16,3.2,3.8],[-4,4,5.5],[6,4,5.5]];
+  puffs(C,'#e7b9cf',1);puffs(C.map(([x,y,r])=>[x-.5,y-.5,r-.7]),'#fdf1f3');
+  curl(-9,1,3.6,1,'#e99ab8');curl(3,1.4,4.1,-1,'#8fb7d9');curl(12,2.4,2.7,1,'#ecc069');
+  drawRider(CAST.wen,1,-2.5-Math.abs(wob(t,.0065))*1.2,1,t,q,wob(t,.0065)*.05);
+}
+function artBalloon(t,q){   // 包中熱氣球：粽子自己就是氣球，苔球坐籃子
+  ctx.save();ctx.rotate(wob(t,.0017)*.06);
+  banner('包中高飛',-7,19,t);
+  ctx.strokeStyle='#9a7447';ctx.lineWidth=S*.55;for(const x of [-1,-.35,.35,1]){ctx.beginPath();ctx.moveTo(x*12*S,S);ctx.lineTo(x*5.6*S,17*S);ctx.stroke()}
+  drawRider(CAST.big,0,3,2.35,t,q);
+  drawRider(CAST.moss,0,21,.72,t,q,q<FLY_TAP?wob(t,.02)*.2:0);
+  const g=ctx.createLinearGradient(0,16*S,0,25*S);g.addColorStop(0,'#c9975a');g.addColorStop(1,'#94632f');ctx.fillStyle=g;
+  ctx.beginPath();ctx.moveTo(-7*S,16.8*S);ctx.lineTo(7*S,16.8*S);ctx.lineTo(5.6*S,25*S);ctx.quadraticCurveTo(0,26.4*S,-5.6*S,25*S);ctx.closePath();ctx.fill();
+  ctx.strokeStyle='rgba(90,55,20,.45)';ctx.lineWidth=S*.4;for(const y of [19.4,21.8]){ctx.beginPath();ctx.moveTo(-6.4*S,y*S);ctx.lineTo(6.4*S,y*S);ctx.stroke()}for(const x of [-3.4,0,3.4]){ctx.beginPath();ctx.moveTo(x*S,17*S);ctx.lineTo(x*.85*S,25*S);ctx.stroke()}
+  ctx.strokeStyle='#e9c58c';ctx.lineWidth=S*1.3;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(-7*S,16.8*S);ctx.lineTo(7*S,16.8*S);ctx.stroke();
+  ctx.restore();
+}
+function artRocket(t,q){   // Excellent! 火箭：三個一起騎 2B 鉛筆，橡皮擦噴火
+  const fl=(1+wob(t,.03)*.22)*(q<FLY_TAP?1.6:1);
+  flyTrail(t,10,900,38,5,(x,y,s)=>{ctx.fillStyle=s<.5?'rgba(90,90,98,.8)':'#f0a8b4';ctx.beginPath();ctx.ellipse(x-38*S,y*.8,(1+s*1.5)*S,.8*S,s*6,0,TAU);ctx.fill()});
+  ctx.save();ctx.rotate(-.05+wob(t,.004)*.025);
+  for(const [l,c] of [[15,'#f08a3c'],[10,'#f7c64a'],[5.5,'#fff3c4']]){const h=4.4*l/15;ctx.fillStyle=c;ctx.beginPath();ctx.moveTo(-35*S,-h*S);ctx.quadraticCurveTo((-36-l*.5)*S,-h*1.2*S,(-35-l*fl)*S,0);ctx.quadraticCurveTo((-36-l*.5)*S,h*1.2*S,-35*S,h*S);ctx.fill()}
+  for(const s of [-1,1]){ctx.fillStyle='#d8473e';ctx.beginPath();ctx.moveTo(-22*S,s*6*S);ctx.lineTo(-31*S,s*12.5*S);ctx.lineTo(-32*S,s*5*S);ctx.fill()}
+  drawRider(CAST.dew,17,-5,1.05,t,q,wob(t,.007)*.06);drawRider(CAST.zong,0,-5,1.15,t,q,wob(t,.007,1)*.06);drawRider(CAST.moss2,-17,-5,.86,t,q,wob(t,.007,2)*.06);
+  ctx.fillStyle='#ee9aa8';ctx.beginPath();ctx.moveTo(-30*S,-6.2*S);ctx.lineTo(-33*S,-6.2*S);ctx.quadraticCurveTo(-37*S,0,-33*S,6.2*S);ctx.lineTo(-30*S,6.2*S);ctx.fill();
+  const bar=(x,w,c,y=-6.2,h=12.4)=>{ctx.fillStyle=c;ctx.fillRect(x*S,y*S,w*S,h*S)};
+  bar(-31,4,'#b9bcc2');bar(-29.5,.6,'#8d9097');bar(-27,53,'#24604a');bar(-27,53,'rgba(255,255,255,.16)',-4.9,1.7);bar(-27,53,'rgba(0,0,0,.18)',3.9,2.3);
+  ctx.fillStyle='#f3dcb4';ctx.beginPath();ctx.moveTo(26*S,-6.2*S);ctx.lineTo(39*S,0);ctx.lineTo(26*S,6.2*S);ctx.closePath();ctx.fill();ctx.fillStyle='#2b2b30';ctx.beginPath();ctx.moveTo(34.5*S,-2.15*S);ctx.lineTo(39*S,0);ctx.lineTo(34.5*S,2.15*S);ctx.closePath();ctx.fill();
+  ctx.font=`900 ${9.6*S}px ${FT}`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineJoin='round';ctx.strokeStyle='#123a2c';ctx.lineWidth=S*1.9;
+  ctx.strokeText('Excellent!',-.5*S,.5*S,50*S);ctx.fillStyle='#ffe27a';ctx.fillText('Excellent!',-.5*S,.5*S,50*S);ctx.textAlign='start';ctx.textBaseline='alphabetic';
+  ctx.restore();
+}
+// 火箭：衝進來，中間慢一下讓人看清楚字，再咻地衝走
+const dash=k=>k<.2?.4*(1-Math.pow(1-k/.2,2)):k<.72?.4+(k-.2)/.52*.2:.6+.4*Math.pow((k-.72)/.28,2);
+// l、r：左右各佔多長（S 為單位，tail 是布條）；up、dn：上下佔多高；z：整個放大
+const FLYERS={
+  cloud:{art:artCloud,d:8500,l:20,r:22,up:27,dn:13,tail:'考運昌隆',path:k=>[k,Math.sin(k*9)*2.5],hi:'文昌帝君出巡！',say:'文昌帝君：「加油，下一題一定對！」'},
+  balloon:{art:artBalloon,d:11000,l:28,r:22,up:35,dn:28,tail:'包中高飛',path:k=>[k,Math.sin(k*7)*4],hi:'包中熱氣球起飛！',say:'苔球在籃子裡高興得搖來搖去！'},
+  rocket:{art:artRocket,d:4600,l:52,r:40,up:28,dn:14,path:k=>[dash(k),4-k*8],hi:'Excellent! 火箭衝過來了！',say:'Excellent! 三個一起大喊'},
+};
+function startFlyer(k,run=0){
+  if(flyer) return;
+  if(!k){ const ks=Object.keys(FLYERS).filter(x=>x!==lastFly); k=ks[Math.floor(Date.now()/7)%ks.length]; }   // 不連續兩次一樣
+  lastFly=k; flyer={k,t0:now(),poke:-1e9};
+  emit('message',(run?'連對 '+run+' 題！':'')+FLYERS[k].hi);
+}
+function flyerBox(t){   // 現在的位置和點得到的範圍；沒在飛回傳 null
+  if(!flyer) return null;
+  const f=FLYERS[flyer.k], k=(t-flyer.t0)/f.d; if(k<0||k>1) return null;
+  const s=S*Math.max(clamp(W/750,1,1.5),flyer.k==='rocket'?1.35/S:1), L=Math.max(f.l*s,f.tail?15*s+bannerLen(f.tail,s):0), R=f.r*s, [px,py]=f.path(k);
+  const y=Math.max(H*.2,(f.up+6)*s)+(reduceMotion?0:py*s);
+  return {f,s,x:-R+px*(W+L+R),y,x0:L,x1:R,y0:f.up*s,y1:f.dn*s};
+}
+function drawFlyer(t){
+  if(!flyer) return;
+  if(t-flyer.t0>FLYERS[flyer.k].d){flyer=null;return}
+  const B=flyerBox(t); if(!B) return;
+  const q=t-flyer.poke, s0=S, b=ctx.globalAlpha;
+  ctx.globalAlpha=b*.35;ctx.fillStyle=PAL.shadow;ctx.beginPath();ctx.ellipse(B.x,Math.min(H*.95,Math.max(H*.42,B.y+B.y1+10*S)),15*S,3*S,0,0,TAU);ctx.fill();ctx.globalAlpha=b;
+  ctx.save();ctx.translate(B.x,B.y-(q<700&&!reduceMotion?Math.sin(q/700*Math.PI)*6*S:0));
+  S=B.s; try{ B.f.art(t,q); }finally{ S=s0; }
+  ctx.restore();
+}
+function tapFlyer(x,y){   // x、y 是 0～1；點到回傳 true（不滴水）
+  const t=now(), B=flyerBox(t); if(!B) return false;
+  const X=x*W, Y=y*H; if(X<B.x-B.x0-6||X>B.x+B.x1+6||Y<B.y-B.y0-6||Y>B.y+B.y1+6) return false;
+  if(t-flyer.poke>FLY_TAP){
+    flyer.poke=t; emit('message',B.f.say);
+    for(let i=0;i<8;i++){const a=i/8*TAU;sparks.push({x:B.x+Math.cos(a)*20*S,y:B.y+Math.sin(a)*15*S,t0:t+i*40,c:i%2?'#fff1b8':'#f3c645',star:1})}
+  }
+  return true;
+}
+// cloudCame：這一題小雲剛好也來了，讓小雲先出場、話先講完，3 秒後再飛
+function winTick(cloudCame){ winRun++; const n=winRun; if(january()&&n%FLY_EVERY===0) setTimeout(()=>startFlyer(null,n),cloudCame?3000:500); }
 /* ---------- v1.7 聖誕紅（drawNewPlant 的格式：g, v=階段, s=S） ---------- */
 function poinBract(g,len,wid,rot,col,s){
   g.save();g.rotate(rot);g.fillStyle=col;
@@ -1806,7 +1932,7 @@ function streakTick(){   // v1.3：5 分鐘內答對 10 次（算 addWater 的�
   const spots=plants.filter(p=>p.type!=='lily');
   if(spots.length<8) return;
   const sp=pick(spots);
-  if(makeCritter('cloud',sp.x,sp.y,[sp.x,sp.y])) save();
+  if(makeCritter('cloud',sp.x,sp.y,[sp.x,sp.y])){ save(); return true; }
 }
 
 /* ================= 圖鑑 (field guide) =================
@@ -2906,6 +3032,7 @@ function paint(t,withHover){
   for(const gf of gifts) drawGift(gf,t);
   for(const f of flies) drawFly(f,t);
   drawSleigh(t);
+  drawFlyer(t);   // v2.7
   drawSparks(t);
   if(pulled.length) drawPulled(t);
   if(!withHover) return;
@@ -3207,7 +3334,8 @@ requestAnimationFrame(frame);
 const api={
   VERSION,
   load, save, reset, on,
-  addWater(n){ n=n|0; if(n<=0) return; water+=n; setGlove(false); setMenu(false); syncWater(true); critterCheer(); streakTick(); },   // 答對：居民一起跳；連續答對會來小雲
+  addWater(n){ n=n|0; if(n<=0) return; water+=n; setGlove(false); setMenu(false); syncWater(true); critterCheer(); winTick(streakTick()); },   // 答對：居民一起跳；連續答對會來小雲
+  wrong(){ winRun=0; },   // v2.7 答錯：連對歸零（頁面答錯時呼叫；只在記憶體，重新整理也會歸零）
   refresh(){ syncWater(false); },               // 啟動時畫一次水滴列與提示字
   freeze(){ setGlove(false); setMenu(false); frozen=true; clearTimeout(saveT); },
   get water(){ return water; },
@@ -3224,10 +3352,12 @@ const api={
       fade:(()=>{const vs=critterViews(t);return plants.map(p=>vs.length&&p.type!=='lily'?foliageAlpha(p,p.x*W,p.y*H,vs):1)})(),
       plants:plants.map(p=>({type:p.type,x:p.x,y:p.y})), ponds:ponds.map(p=>({x:p.x,y:p.y,r:p.r})), W, H, S,
       found:{...found}, newFound:{...newFound}, seenKinds:{...seenKinds}, guideOpen:!G.guide.hidden, now:t,
-      map:activeMap, forestOpen, n:maps.forest?maps.forest.n:0, homePlants:maps.home.plants.length, petals:petals.length, gifts:gifts.map(g=>({x:g.x*W,y:g.y*H,b:g.b,tap:!!g.tap,ready:t>=giftLand(g)})), glove, pulls:pullCount(), menuOpen,   // v2.2／v2.3
+      map:activeMap, forestOpen, n:maps.forest?maps.forest.n:0, homePlants:maps.home.plants.length, petals:petals.length, gifts:gifts.map(g=>({x:g.x*W,y:g.y*H,b:g.b,tap:!!g.tap,ready:t>=giftLand(g)})), glove, pulls:pullCount(), menuOpen, winRun, flyer:flyer&&(b=>b&&{k:flyer.k,x:b.x,y:b.y,tap:t-flyer.poke<FLY_TAP})(flyerBox(t)),   // v2.2／v2.3
       plantsFull:plants.map(p=>({type:p.type,x:p.x,y:p.y,stage:p.stage,color:p.color,nb:p.nb})),
     };
   },
+  // v2.7 測試與試玩用：直接飛一個（cloud、balloon、rocket；不給就照規則挑）
+  _fly(k){ startFlyer(k); },
   // v2.0 測試用（會改資料）：直接開水邊樹林
   _openForest(){ openForest(true); },
   // v1.2 測試用：假如畫面座標 (X,Y)（px，植物的腳）有一株 type（樹用 v），它現在的透明度（唯讀）
