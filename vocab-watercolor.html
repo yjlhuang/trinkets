@@ -524,7 +524,7 @@ window.__VW_ART=[{"id":"vw-tools-v2","name":"畫具桌","latin":"入門 · 約 5
    引擎在使用者用「上色」點到一個區塊時，先問 window.__vwGate(畫作 id, 區塊編號)，回傳 false 就不上色。
    unlocked / done / IndexedDB 都以畫作 id 為 key，線稿一改區塊編號就變，所以改線稿要用新 id（舊版標 legacy，見檔案最後一段與 README.md）。 */
 (() => {
-const PAGE_VERSION = '2026-11-03c';
+const PAGE_VERSION = '2027-01-01';
 const REWARD = { e2c: 1, c2e: 1, spell: 2 };
 // github.io 上所有 trinkets 頁面共用同一個 localStorage / IndexedDB：key 一律帶頁名
 const SAVE_KEY = 'vocab-watercolor-v1';
@@ -592,8 +592,8 @@ const overlap=(a,b)=>a.some(x=>b.includes(x));
 
 /* ================= state ================= */
 // ★ 考試範圍（換考試只改這一行，跟 one-drop.html 的 EXAM_RANGE 一起改，再升 build.py 的 PAGE_VERSION 重 build）
-// [第幾回, 到第幾回]：第 9–16 回＝p.17-32。選單上的「考試範圍」鈕和新學生的預設範圍都用它；舊學生照自己存的範圍
-const EXAM_RANGE=[9,16];
+// [第幾回, 到第幾回]：第 17–24 回＝p.33-48。選單上的「考試範圍」鈕和新學生的預設範圍都用它；舊學生照自己存的範圍
+const EXAM_RANGE=[17,24];
 let sel=UNITS.filter(u=>u.unit>=EXAM_RANGE[0]&&u.unit<=EXAM_RANGE[1]).map(u=>u.unit), modes={e2c:true,c2e:true,spell:false}, weakOnly=false;
 let stats={};             // id → [streak, right, wrong]
 let order=[], qi=-1, Q=null, again=false, answered=false, shown=0;

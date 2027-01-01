@@ -51,8 +51,8 @@ const overlap=(a,b)=>a.some(x=>b.includes(x));
 
 /* ================= state ================= */
 // ★ 考試範圍（換考試只改這一行，跟 one-drop.html 的 EXAM_RANGE 一起改，再升 build.py 的 PAGE_VERSION 重 build）
-// [第幾回, 到第幾回]：第 9–16 回＝p.17-32。選單上的「考試範圍」鈕和新學生的預設範圍都用它；舊學生照自己存的範圍
-const EXAM_RANGE=[9,16];
+// [第幾回, 到第幾回]：第 17–24 回＝p.33-48。選單上的「考試範圍」鈕和新學生的預設範圍都用它；舊學生照自己存的範圍
+const EXAM_RANGE=[17,24];
 let sel=UNITS.filter(u=>u.unit>=EXAM_RANGE[0]&&u.unit<=EXAM_RANGE[1]).map(u=>u.unit), modes={e2c:true,c2e:true,spell:false}, weakOnly=false;
 let stats={};             // id → [streak, right, wrong]
 let order=[], qi=-1, Q=null, again=false, answered=false, shown=0;

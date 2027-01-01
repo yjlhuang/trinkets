@@ -346,8 +346,8 @@ const overlap=(a,b)=>a.some(x=>b.includes(x));
 
 /* ================= state ================= */
 // ★ 考試範圍（換考試只改這一行，再升 PAGE_VERSION；vocab-watercolor-src/vocab.js 也有一行要一起改）
-// [第幾回, 到第幾回]：第 9–16 回＝p.17-32。選單上的「考試範圍」鈕和新學生的預設範圍都用它；舊學生照自己存的範圍
-const EXAM_RANGE=[9,16];
+// [第幾回, 到第幾回]：第 17–24 回＝p.33-48。選單上的「考試範圍」鈕和新學生的預設範圍都用它；舊學生照自己存的範圍
+const EXAM_RANGE=[17,24];
 let sel=UNITS.filter(u=>u.unit>=EXAM_RANGE[0]&&u.unit<=EXAM_RANGE[1]).map(u=>u.unit), modes={e2c:true,c2e:true,spell:false}, weakOnly=false;
 let stats={};             // id → [streak, right, wrong]
 let order=[], qi=-1, Q=null, again=false, answered=false, shown=0;
@@ -761,7 +761,7 @@ world.on('saveerror',()=>{ saveFailed=true; showBanners(); });
 world.on('saved',()=>{ if(saveFailed){ saveFailed=false; showBanners(); } });
 function save(){ world.save(); }
 // 版本號（範圍選單底部）：頁面改了就更新 PAGE_VERSION；world 的版本由載入的 world 檔自己報
-const PAGE_VERSION='2026-11-03e';
+const PAGE_VERSION='2027-01-01';
 $('ver').textContent='版本 '+PAGE_VERSION+' · world '+OneDropWorld.VERSION;
 
 /* ================= 讀檔（題庫進度） ================= */
